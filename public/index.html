@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>StrikeFlow — MegaBull NIFTY Options Terminal</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">SF</div>
+      <div>
+        <div class="brand-title">StrikeFlow <span class="badge badge-accent">MegaBull API</span></div>
+        <div class="brand-sub">NIFTY Options Search &amp; Entry / Stop-Loss / Target OCO Terminal</div>
+      </div>
+    </div>
+
+    <div class="connection-bar">
+      <div class="mode-switch" role="group" aria-label="Execution Mode">
+        <button id="btnModeMock" class="mode-btn active" data-mode="MOCK">Mock Simulator</button>
+        <button id="btnModeLive" class="mode-btn" data-mode="LIVE">Live MegaBull API</button>
+      </div>
+
+      <div id="apiKeyGroup" class="apikey-group hidden">
+        <input id="apiKeyInput" type="password" placeholder="Paste MegaBull api-key (from trade.megabull.in)" autocomplete="off" />
+        <button id="btnConnectLive" class="btn btn-primary">Connect &amp; Sync</button>
+      </div>
+
+      <button id="btnSyncInstruments" class="btn btn-secondary" title="Fetch GET /api/marketwatch/instruments">Sync Instruments</button>
+    </div>
+
+    <div class="account-strip">
+      <div class="stat-pill">
+        <span class="stat-label">Available Margin</span>
+        <span id="statAvailable" class="stat-val">₹5,00,000</span>
+      </div>
+      <div class="stat-pill">
+        <span class="stat-label">Blocked</span>
+        <span id="statBlocked" class="stat-val">₹0</span>
+      </div>
+      <div class="stat-pill">
+        <span class="stat-label">Connection</span>
+        <span id="statConn" class="stat-val text-ok">MOCK READY</span>
+      </div>
+    </div>
+  </header>
+
+  <div id="verifyBanner" class="verify-banner">
+    <div>
+      <strong>MegaBull API Verification:</strong>
+      Option search works via <code>GET /api/marketwatch/instruments</code> (S3 CSV) + <code>GET /api/marketwatch/ltp/{token}</code>.
+      MegaBull <code>POST /api/order/buysell</code> supports single <code>MKT</code>, <code>LIMIT</code>, and <code>SL</code> orders (no native 1-call bracket/BO), so StrikeFlow orchestrates <strong>Entry &rarr; Stop-Loss + Target (OCO)</strong> automatically.
+    </div>
+    <button id="btnCloseBanner" class="btn-icon" title="Dismiss">&times;</button>
+  </div>
+
+  <main class="workspace">
+    <!-- LEFT: NIFTY OPTIONS SEARCH -->
+    <section class="panel panel-search">
+      <div class="panel-header">
+        <div>
+          <h2>1. Search NIFTY Options</h2>
+          <div id="instrumentsMeta" class="panel-meta">Loading instruments...</div>
+        </div>
+        <button id="btnRefreshChainLtp" class="btn btn-xs btn-secondary">Refresh LTPs</button>
+      </div>
+
+      <div class="search-controls">
+        <input id="searchQuery" type="search" placeholder="Search strike, symbol or token (e.g. 24500 CE)" />
+        <div class="filter-row">
+          <select id="filterExpiry">
+            <option value="">All Expiries</option>
+          </select>
+          <div class="opt-type-pills">
+            <button class="pill active" data-opt="ALL">ALL</button>
+            <button class="pill" data-opt="CE">CE</button>
+            <button class="pill" data-opt="PE">PE</button>
+          </div>
+        </div>
+        <div class="filter-row">
+          <input id="strikeMin" type="number" placeholder="Min Strike" step="50" />
+          <input id="strikeMax" type="number" placeholder="Max Strike" step="50" />
+          <select id="searchScope" title="Search scope">
+            <option value="nifty_options">NIFTY Options</option>
+            <option value="all">All Instruments</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="options-table">
+          <thead>
+            <tr>
+              <th>Symbol / Token</th>
+              <th>Strike</th>
+              <th>Type</th>
+              <th>Expiry</th>
+              <th class="num">LTP</th>
+            </tr>
+          </thead>
+          <tbody id="optionsTableBody">
+            <tr><td colspan="5" class="empty">Searching...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- CENTER: ORDER & BRACKET TICKET -->
+    <section class="panel panel-ticket">
+      <div class="panel-header">
+        <h2>2. Entry / Stop-Loss / Target</h2>
+        <span id="selectedBadge" class="badge">No Contract Selected</span>
+      </div>
+
+      <div id="selectedCard" class="selected-card empty-state">
+        <div class="selected-main">
+          <div>
+            <div id="selSymbol" class="sel-symbol">Select a NIFTY Option from the left</div>
+            <div id="selMeta" class="sel-meta">Token: -- &middot; Lot Size: -- &middot; Expiry: --</div>
+          </div>
+          <div class="ltp-box">
+            <div class="ltp-label">Live LTP</div>
+            <div class="ltp-row">
+              <span id="selLtp" class="ltp-value">--</span>
+              <button id="btnFetchSelLtp" class="btn btn-xs btn-secondary" disabled>↻</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="mockSimControls" class="mock-sim-bar hidden">
+          <span class="mock-label">Mock LTP Simulator:</span>
+          <button class="btn btn-xs btn-danger-soft" data-pct="-0.15">-15%</button>
+          <button class="btn btn-xs btn-danger-soft" data-pct="-0.05">-5%</button>
+          <button class="btn btn-xs btn-ok-soft" data-pct="0.05">+5%</button>
+          <button class="btn btn-xs btn-ok-soft" data-pct="0.15">+15%</button>
+          <input id="mockLtpCustom" type="number" step="0.05" placeholder="Set LTP" />
+          <button id="btnMockLtpSet" class="btn btn-xs btn-secondary">Set</button>
+        </div>
+      </div>
+
+      <form id="orderForm" class="order-form">
+        <div class="form-row two-col">
+          <div>
+            <label>Side</label>
+            <div class="seg-group">
+              <button type="button" class="seg-btn seg-buy active" data-side="BUY">BUY (Long)</button>
+              <button type="button" class="seg-btn seg-sell" data-side="SELL">SELL (Short)</button>
+            </div>
+          </div>
+          <div>
+            <label>Product / Duration</label>
+            <div class="seg-group">
+              <button type="button" class="seg-btn active" data-dur="MIS">MIS (Intraday)</button>
+              <button type="button" class="seg-btn" data-dur="CNC">CNC (Carry)</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-row three-col">
+          <div>
+            <label for="inputLots">Lots</label>
+            <input id="inputLots" type="number" min="1" max="100" value="1" />
+          </div>
+          <div>
+            <label for="inputLotSize">Lot Size</label>
+            <input id="inputLotSize" type="number" min="1" value="75" />
+          </div>
+          <div>
+            <label for="inputQty">Total Qty</label>
+            <input id="inputQty" type="number" min="1" max="9999" value="75" />
+          </div>
+        </div>
+
+        <div class="form-row two-col">
+          <div>
+            <label>Entry Order Type</label>
+            <div class="seg-group">
+              <button type="button" class="seg-btn active" data-etype="LIMIT">LIMIT (Entry Price)</button>
+              <button type="button" class="seg-btn" data-etype="MKT">MKT (Instant)</button>
+            </div>
+          </div>
+          <div>
+            <label for="inputEntryPrice">Entry Price (₹)</label>
+            <div class="input-with-btn">
+              <input id="inputEntryPrice" type="number" step="0.05" min="0.05" placeholder="e.g. 120.00" />
+              <button type="button" id="btnUseLtpEntry" class="btn btn-xs btn-secondary">LTP</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-row two-col">
+          <div>
+            <label for="inputStopLoss">Stop-Loss Trigger (₹)</label>
+            <input id="inputStopLoss" type="number" step="0.05" min="0.05" placeholder="e.g. 100.00" />
+            <div class="preset-row">
+              <button type="button" class="preset-btn" data-sl-pct="0.10">10%</button>
+              <button type="button" class="preset-btn" data-sl-pct="0.20">20%</button>
+              <button type="button" class="preset-btn" data-sl-pts="15">15 pts</button>
+              <button type="button" class="preset-btn" data-sl-pts="30">30 pts</button>
+            </div>
+          </div>
+          <div>
+            <label for="inputTarget">Target Price (₹)</label>
+            <input id="inputTarget" type="number" step="0.05" min="0.05" placeholder="e.g. 160.00" />
+            <div class="preset-row">
+              <button type="button" class="preset-btn" data-tgt-pct="0.20">20%</button>
+              <button type="button" class="preset-btn" data-tgt-pct="0.40">40%</button>
+              <button type="button" class="preset-btn" data-tgt-pts="30">30 pts</button>
+              <button type="button" class="preset-btn" data-tgt-pts="60">60 pts</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <label for="inputStrategy">OCO Execution Mode</label>
+          <select id="inputStrategy">
+            <option value="SAFE_OCO">Safe OCO — Exchange SL Order + Live LTP Target Watch (Recommended)</option>
+            <option value="DUAL_OCO">Dual Orders OCO — Simultaneous Exchange SL + Target LIMIT (Auto-Cancel Sibling)</option>
+            <option value="ENTRY_ONLY">Single Order Only — Standard MegaBull POST /api/order/buysell</option>
+          </select>
+        </div>
+
+        <div class="rr-box">
+          <div class="rr-item">
+            <span>Est. Capital</span>
+            <strong id="rrCapital">₹0</strong>
+          </div>
+          <div class="rr-item">
+            <span>Max Risk</span>
+            <strong id="rrRisk" class="text-danger">₹0</strong>
+          </div>
+          <div class="rr-item">
+            <span>Potential Reward</span>
+            <strong id="rrReward" class="text-ok">₹0</strong>
+          </div>
+          <div class="rr-item">
+            <span>Risk : Reward</span>
+            <strong id="rrRatio">--</strong>
+          </div>
+        </div>
+
+        <div id="formError" class="alert alert-error hidden"></div>
+        <div id="formSuccess" class="alert alert-ok hidden"></div>
+
+        <button id="btnExecute" type="submit" class="btn btn-execute" disabled>
+          Execute Entry + SL + Target
+        </button>
+      </form>
+    </section>
+
+    <!-- RIGHT: BRACKETS, ORDERS, POSITIONS & API INSPECTOR -->
+    <section class="panel panel-monitor">
+      <div class="tabs">
+        <button class="tab active" data-tab="brackets">Active Brackets <span id="countBrackets" class="tab-count">0</span></button>
+        <button class="tab" data-tab="orders">Orders &amp; Positions <span id="countOrders" class="tab-count">0</span></button>
+        <button class="tab" data-tab="inspector">API Logs &amp; Tester <span id="countLogs" class="tab-count">0</span></button>
+      </div>
+
+      <!-- TAB 1: BRACKETS -->
+      <div id="tab-brackets" class="tab-pane active">
+        <div class="pane-toolbar">
+          <span class="muted">Real-time Entry &rarr; SL/Target OCO engine state</span>
+          <button id="btnRefreshBrackets" class="btn btn-xs btn-secondary">Refresh</button>
+        </div>
+        <div id="bracketsList" class="stack-list">
+          <div class="empty-card">No brackets executed yet. Pick a NIFTY option and execute a trade.</div>
+        </div>
+      </div>
+
+      <!-- TAB 2: ORDERS & POSITIONS -->
+      <div id="tab-orders" class="tab-pane">
+        <div class="pane-toolbar">
+          <span class="muted">Direct MegaBull /api/order/my &amp; /api/position/my</span>
+          <button id="btnRefreshOrders" class="btn btn-xs btn-secondary">Sync Orders &amp; Positions</button>
+        </div>
+        <h3 class="subhead">Open Pending Orders</h3>
+        <div id="openOrdersList" class="stack-list"></div>
+
+        <h3 class="subhead">Positions</h3>
+        <div id="positionsList" class="stack-list"></div>
+
+        <h3 class="subhead">Executed / Cancelled Orders</h3>
+        <div id="executedOrdersList" class="stack-list"></div>
+      </div>
+
+      <!-- TAB 3: API INSPECTOR & RAW TESTER -->
+      <div id="tab-inspector" class="tab-pane">
+        <div class="raw-tester">
+          <div class="raw-row">
+            <select id="rawMethod">
+              <option value="GET">GET</option>
+              <option value="POST">POST</option>
+              <option value="PUT">PUT</option>
+            </select>
+            <input id="rawPath" type="text" value="/api/user/my" placeholder="/api/..." />
+            <button id="btnSendRaw" class="btn btn-xs btn-primary">Send (Live)</button>
+          </div>
+          <textarea id="rawBody" rows="3" placeholder='Optional JSON body for POST/PUT, e.g. {"instrumentToken":"256265","qty":75,"type":"BUY","duration":"MIS","orderType":"MKT","price":0}'></textarea>
+          <pre id="rawResult" class="raw-result hidden"></pre>
+        </div>
+
+        <div class="pane-toolbar">
+          <span class="muted">Live HTTP Trace (Request &amp; Response)</span>
+          <button id="btnClearLogs" class="btn btn-xs btn-secondary">Clear Logs</button>
+        </div>
+        <div id="logsList" class="logs-list"></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>
