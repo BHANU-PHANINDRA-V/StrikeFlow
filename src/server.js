@@ -182,6 +182,11 @@ export function createStrikeFlowServer(options = {}) {
     const method = req.method || 'GET';
 
     try {
+      // Health check
+      if (method === 'GET' && pathname === '/api/health') {
+        return sendJson(res, 200, { ok: true, mode: state.mode });
+      }
+
       // SSE Stream
       if (method === 'GET' && pathname === '/api/stream') {
         res.writeHead(200, {
@@ -467,8 +472,9 @@ export function createStrikeFlowServer(options = {}) {
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === __filename;
 if (isMain) {
   const PORT = Number(process.env.PORT || 3456);
+  const HOST = process.env.HOST || '0.0.0.0';
   const { server } = createStrikeFlowServer();
-  server.listen(PORT, '127.0.0.1', () => {
-    console.log(`StrikeFlow MegaBull Terminal running at http://127.0.0.1:${PORT}`);
+  server.listen(PORT, HOST, () => {
+    console.log(`StrikeFlow MegaBull Terminal running at http://${HOST}:${PORT}`);
   });
 }
