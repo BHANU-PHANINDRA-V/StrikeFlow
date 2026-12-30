@@ -1,7 +1,22 @@
 {
   "name": "strikeflow",
   "version": "1.0.0",
-  "description": "MegaBull API NIFTY Options Search & Entry/StopLoss/Target Execution Terminal",
+  "description": "Automated IST NIFTY Options Paper-Trading Terminal & OCO Bracket Engine powered by ICICI Breeze market data (read-only locked) and MegaBull paper execution.",
+  "homepage": "https://strikeflow-a58e.onrender.com",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/BHANU-PHANINDRA-V/StrikeFlow.git"
+  },
+  "keywords": [
+    "nifty-options",
+    "paper-trading",
+    "algorithmic-trading",
+    "icici-breeze",
+    "megabull",
+    "oco-orders",
+    "bracket-engine",
+    "nodejs"
+  ],
   "type": "module",
   "scripts": {
     "start": "node src/server.js",
