@@ -105,6 +105,7 @@ export class StrategyStore {
         this.data.config = {
           ...DEFAULT_CONFIG,
           ...parsed.config,
+          paperMode: true,
           trailingStopLoss: {
             ...DEFAULT_CONFIG.trailingStopLoss,
             ...(parsed.config.trailingStopLoss || {}),
@@ -146,9 +147,13 @@ export class StrategyStore {
   }
 
   updateConfig(patch) {
+    if (patch && patch.paperMode === false) {
+      throw new Error('Safety block: Real-money trading is disabled. paperMode must remain true.');
+    }
     const next = {
       ...this.data.config,
       ...patch,
+      paperMode: true,
       trailingStopLoss: {
         ...this.data.config.trailingStopLoss,
         ...(patch.trailingStopLoss || {}),

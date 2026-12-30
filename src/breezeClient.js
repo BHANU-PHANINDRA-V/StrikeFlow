@@ -1,5 +1,12 @@
 import { createRequire } from 'node:module';
 import { formatBreezeExpiry, getIstParts } from './istClock.js';
+import {
+  createReadOnlyBreezeProxy,
+  installIciciSecurityGuard,
+  getSecurityGuardStatus,
+} from './iciciSecurityGuard.js';
+
+installIciciSecurityGuard();
 
 const require = createRequire(import.meta.url);
 
@@ -96,6 +103,7 @@ export class BreezeClient {
       userId: this.breeze?.userId || null,
       lastCheckedAt: this.lastCheckedAt,
       lastError: this.lastError,
+      securityGuard: getSecurityGuardStatus(),
     };
   }
 
@@ -127,7 +135,9 @@ export class BreezeClient {
         : new BreezeCtor({ appKey: this.appKey });
 
       await instance.generateSession(this.secretKey, this.sessionToken);
-      this.breeze = instance;
+
+      // Wrap in fail-closed read-only Proxy and disable all order/fund SDK methods
+      this.breeze = createReadOnlyBreezeProxy(instance);
       this.connected = true;
       this.lastError = null;
       this.lastCheckedAt = new Date().toISOString();

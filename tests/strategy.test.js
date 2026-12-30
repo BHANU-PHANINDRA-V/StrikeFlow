@@ -729,6 +729,11 @@ test('FSM enforces strict state transitions and BreezeClient wraps SDK calls cle
   assert.equal(ticks.length, 1);
   assert.equal(ticks[0].optionType, 'CE');
   assert.equal(ticks[0].ltp, 122.4);
+
+  // Verify ICICI Direct Breeze order/fund methods are blocked at runtime
+  for (const m of ['placeOrder', 'modifyOrder', 'cancelOrder', 'squareOff', 'setFunds', 'addMargin']) {
+    assert.throws(() => client.breeze[m]({}), /Safety block: Breeze\..*is disabled/);
+  }
   client.disconnect();
 });
 
@@ -752,13 +757,14 @@ test('Server strategy HTTP endpoints: disabled by default, paper-only enforced, 
     assert.equal(status.config.paperMode, true);
     assert.equal(status.daily.state, 'IDLE');
 
-    // Reject real-money toggle
+    // Reject real-money toggle both via HTTP and direct StrategyStore
     const badCfg = await fetch(`${baseUrl}/api/strategy/config`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ paperMode: false }),
     });
     assert.equal(badCfg.status, 400);
+    assert.throws(() => new StrategyStore({ filePath: null }).updateConfig({ paperMode: false }), /Real-money trading is disabled/);
 
     // Enable automation & run tick at 09:00
     const enRes = await fetch(`${baseUrl}/api/strategy/config`, {

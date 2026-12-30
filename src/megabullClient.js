@@ -21,7 +21,22 @@ export class MegaBullClient {
    * @param {{ baseUrl?: string, onLog?: (entry: object) => void }} options
    */
   constructor(options = {}) {
-    this.baseUrl = (options.baseUrl || MEGABULL_BASE_URL).replace(/\/+$/, '');
+    const rawBase = (options.baseUrl || MEGABULL_BASE_URL).replace(/\/+$/, '');
+    let parsed;
+    try {
+      parsed = new URL(rawBase);
+    } catch {
+      throw new Error(`Invalid MegaBull baseUrl: ${rawBase}`);
+    }
+    const host = parsed.hostname.toLowerCase();
+    const isAllowed =
+      host === 'api.megabull.in' ||
+      host === '127.0.0.1' ||
+      host === 'localhost';
+    if (!isAllowed || host.includes('icicidirect')) {
+      throw new Error(`Security block: MegaBullClient refuses non-paper host "${host}".`);
+    }
+    this.baseUrl = rawBase;
     this.onLog = options.onLog || (() => {});
   }
 

@@ -109,6 +109,13 @@ export class TradeManager {
     if (!paperMode) {
       throw new Error('Safety block: Real-money execution is disabled. Paper mode must remain true.');
     }
+    const adapter = this.adapterProvider();
+    if (!adapter || (adapter.mode !== 'MOCK' && adapter.mode !== 'LIVE') || typeof adapter.placeOrder !== 'function') {
+      throw new Error('Safety block: Execution adapter must be MegaBull Paper API or Mock Simulator.');
+    }
+    if (adapter.breeze || adapter.generateSession || adapter.getHistoricalOneMinCandles) {
+      throw new Error('Safety block: Cannot execute orders through a Breeze market-data client.');
+    }
     if (!contract || !contract.instrumentToken) {
       throw new Error('Safety block: Cannot place entry order with incomplete contract selection.');
     }
@@ -134,7 +141,6 @@ export class TradeManager {
     }
 
     this.inFlightKeys.add(idempotencyKey);
-    const adapter = this.adapterProvider();
 
     try {
       // Pre-check existing MegaBull orders to protect against duplicate submission after crash/retry

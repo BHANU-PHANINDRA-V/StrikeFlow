@@ -13,6 +13,9 @@ import { TradeManager } from './tradeManager.js';
 import { StrategyEngine } from './strategyEngine.js';
 import { MarketScheduler } from './marketScheduler.js';
 import { getIstParts } from './istClock.js';
+import { installIciciSecurityGuard, getSecurityGuardStatus, onSecurityViolation } from './iciciSecurityGuard.js';
+
+installIciciSecurityGuard();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -224,8 +227,14 @@ export function createStrikeFlowServer(options = {}) {
       breezeMode: state.breezeMode,
       megabullMode: state.mode,
       nextScheduledEvent: marketScheduler.getNextScheduledEvent(),
+      securityGuard: getSecurityGuardStatus(),
     };
   }
+
+  const unsubSecurity = onSecurityViolation((ev) => {
+    strategyEngine.log('ERROR', `SECURITY GUARD BLOCKED ICICI DIRECT CALL: ${ev.reason}`, ev);
+    broadcast('strategy', getStrategyPayload());
+  });
 
   if (options.enableScheduler !== false) {
     marketScheduler.start();
@@ -529,6 +538,10 @@ export function createStrikeFlowServer(options = {}) {
       }
 
       // --- Automated Strategy API ---
+      if (method === 'GET' && pathname === '/api/security/status') {
+        return sendJson(res, 200, getSecurityGuardStatus());
+      }
+
       if (method === 'GET' && pathname === '/api/strategy/status') {
         return sendJson(res, 200, getStrategyPayload());
       }
@@ -640,6 +653,7 @@ export function createStrikeFlowServer(options = {}) {
   });
 
   server.on('close', () => {
+    unsubSecurity();
     bracketEngine.stopLoop();
     marketScheduler.stop();
     liveBreeze.disconnect();

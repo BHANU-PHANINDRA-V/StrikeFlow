@@ -912,7 +912,14 @@ function formatOhlcText(c) {
 function renderStrategy() {
   const s = appState.strategy;
   if (!s) return;
-  const { config, daily, breezeStatus, breezeMode, megabullMode, nextScheduledEvent, istDate } = s;
+  const { config, daily, breezeStatus, breezeMode, megabullMode, nextScheduledEvent, istDate, securityGuard } = s;
+
+  if (securityGuard) {
+    const blocked = securityGuard.blockedCount || 0;
+    $('stratIciciGuardBadge').textContent = blocked > 0
+      ? `ICICI DIRECT LOCKED (${blocked} BLOCKED)`
+      : 'ICICI DIRECT: READ-ONLY LOCKED';
+  }
 
   $('stratDate').textContent = daily.tradingDate || istDate || '--';
   $('stratStatePill').textContent = daily.state;
