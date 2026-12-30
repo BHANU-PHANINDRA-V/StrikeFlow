@@ -19,7 +19,16 @@ import { StrategyStore } from '../src/strategyStore.js';
 import { createStrikeFlowServer } from '../src/server.js';
 
 const require = createRequire(import.meta.url);
-const axios = require('axios');
+let axios = null;
+try {
+  axios = require('axios');
+} catch {
+  try {
+    axios = createRequire(require.resolve('breezeconnect'))('axios');
+  } catch {
+    axios = null;
+  }
+}
 
 installIciciSecurityGuard();
 
@@ -97,11 +106,13 @@ test('Security Guard blocks ALL ICICI Direct order/squareoff/funds/margin URLs a
     () => http.request('http://api.icicidirect.com/breezeapi/api/v1/order', { method: 'DELETE' }),
     IciciSecurityViolationError
   );
-  // 6. CJS axios (used inside breezeconnect)
-  await assert.rejects(
-    () => axios.post('https://api.icicidirect.com/breezeapi/api/v1/order', { stock_code: 'NIFTY' }),
-    IciciSecurityViolationError
-  );
+  // 6. CJS axios (used inside breezeconnect, when installed)
+  if (axios) {
+    await assert.rejects(
+      () => axios.post('https://api.icicidirect.com/breezeapi/api/v1/order', { stock_code: 'NIFTY' }),
+      IciciSecurityViolationError
+    );
+  }
 
   const status = getSecurityGuardStatus();
   assert.equal(status.installed, true);

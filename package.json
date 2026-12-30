@@ -12,6 +12,7 @@
     "node": ">=20.0.0"
   },
   "dependencies": {
+    "adm-zip": "^0.7.2",
     "breezeconnect": "^1.0.32"
   }
 }

@@ -312,7 +312,13 @@ export function installIciciSecurityGuard() {
   }
 
   try {
-    const axios = require('axios');
+    let axios = null;
+    try {
+      axios = require('axios');
+    } catch {
+      const breezePath = require.resolve('breezeconnect');
+      axios = moduleApi.createRequire(breezePath)('axios');
+    }
     if (axios?.interceptors?.request) {
       axios.interceptors.request.use((config) => {
         const fullUrl = axios.getUri ? axios.getUri(config) : `${config.baseURL || ''}${config.url || ''}`;
@@ -321,7 +327,7 @@ export function installIciciSecurityGuard() {
       });
     }
   } catch {
-    // axios optional if not loaded
+    // axios optional if breezeconnect is not installed yet
   }
 
   guardState.installed = true;
