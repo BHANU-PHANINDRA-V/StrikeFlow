@@ -10,6 +10,8 @@ const appState = {
   orders: { open: [], executed: [] },
   positions: [],
   logs: [],
+  strategy: null,
+  strategyLogs: [],
 };
 
 const $ = (id) => document.getElementById(id);
@@ -47,6 +49,8 @@ async function loadConfigAndUser() {
   await refreshBrackets();
   await refreshOrdersAndPositions();
   await loadLogs();
+  await loadStrategyStatus();
+  await loadStrategyLogs();
 }
 
 function updateModeUI() {
@@ -771,6 +775,210 @@ function wireEvents() {
     if (appState.logs.length > 200) appState.logs.length = 200;
     renderLogs();
   });
+  evtSource.addEventListener('strategy', (e) => {
+    appState.strategy = JSON.parse(e.data);
+    renderStrategy();
+  });
+  evtSource.addEventListener('strategy_log', (e) => {
+    const entry = JSON.parse(e.data);
+    appState.strategyLogs.unshift(entry);
+    if (appState.strategyLogs.length > 200) appState.strategyLogs.length = 200;
+    renderStrategyLogs();
+  });
+
+  // Automated Strategy controls
+  $('chkAutoEnabled').addEventListener('change', async (e) => {
+    try {
+      const data = await api('/api/strategy/config', {
+        method: 'POST',
+        body: JSON.stringify({ automationEnabled: e.target.checked }),
+      });
+      appState.strategy = data;
+      renderStrategy();
+    } catch (err) {
+      e.target.checked = !e.target.checked;
+      showFormError(err.message);
+    }
+  });
+
+  $('btnSaveStratCfg').addEventListener('click', async () => {
+    try {
+      const data = await api('/api/strategy/config', {
+        method: 'POST',
+        body: JSON.stringify({
+          lots: Number($('stratLotsInput').value || 1),
+          entryCutoffIst: $('stratCutoffInput').value.trim(),
+        }),
+      });
+      appState.strategy = data;
+      renderStrategy();
+    } catch (err) {
+      showFormError(err.message);
+    }
+  });
+
+  $('breezeModeSelect').addEventListener('change', async (e) => {
+    const mode = e.target.value;
+    $('breezeCredsRow').classList.toggle('hidden', mode !== 'LIVE');
+    const data = await api('/api/strategy/breeze/mode', {
+      method: 'POST',
+      body: JSON.stringify({ breezeMode: mode }),
+    });
+    appState.strategy = data;
+    renderStrategy();
+  });
+
+  $('btnConnectBreeze').addEventListener('click', async () => {
+    $('btnConnectBreeze').disabled = true;
+    $('breezeMsg').textContent = 'Connecting to Breeze...';
+    try {
+      const data = await api('/api/strategy/breeze/connect', {
+        method: 'POST',
+        body: JSON.stringify({
+          breezeMode: 'LIVE',
+          appKey: $('breezeAppKey').value.trim(),
+          secretKey: $('breezeSecretKey').value.trim(),
+          sessionToken: $('breezeSessionToken').value.trim(),
+        }),
+      });
+      appState.strategy = data;
+      $('breezeMsg').textContent = 'Breeze connected.';
+      renderStrategy();
+    } catch (err) {
+      $('breezeMsg').textContent = err.message;
+    } finally {
+      $('btnConnectBreeze').disabled = false;
+    }
+  });
+
+  $('btnEmergencyStop').addEventListener('click', async () => {
+    const data = await api('/api/strategy/emergency-stop', {
+      method: 'POST',
+      body: JSON.stringify({ reason: 'Manual emergency stop from dashboard' }),
+    });
+    appState.strategy = data;
+    renderStrategy();
+  });
+
+  $('btnClearStratLogs').addEventListener('click', async () => {
+    await api('/api/strategy/logs', { method: 'DELETE' });
+    appState.strategyLogs = [];
+    renderStrategyLogs();
+  });
+
+  $('btnToggleAutoPanel').addEventListener('click', () => {
+    const body = $('autoStrategyBody');
+    const hidden = body.classList.toggle('hidden');
+    $('btnToggleAutoPanel').textContent = hidden ? 'Show Strategy' : 'Hide Strategy';
+  });
+
+  setInterval(updateIstClockDisplay, 1000);
+}
+
+function updateIstClockDisplay() {
+  const fmt = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
+  $('stratIstClock').textContent = `${fmt.format(new Date())} IST`;
+}
+
+async function loadStrategyStatus() {
+  try {
+    appState.strategy = await api('/api/strategy/status');
+    renderStrategy();
+  } catch {
+    // ignore
+  }
+}
+
+async function loadStrategyLogs() {
+  try {
+    appState.strategyLogs = await api('/api/strategy/logs');
+    renderStrategyLogs();
+  } catch {
+    // ignore
+  }
+}
+
+function formatOhlcText(c) {
+  if (!c) return '3m OHLC: --';
+  return `O:${c.open} H:${c.high} L:${c.low} C:${c.close}`;
+}
+
+function renderStrategy() {
+  const s = appState.strategy;
+  if (!s) return;
+  const { config, daily, breezeStatus, breezeMode, megabullMode, nextScheduledEvent, istDate } = s;
+
+  $('stratDate').textContent = daily.tradingDate || istDate || '--';
+  $('stratStatePill').textContent = daily.state;
+  $('stratStatePill').className = `status-pill st-${daily.state}`;
+  $('chkAutoEnabled').checked = Boolean(config.automationEnabled);
+  $('stratNextEvent').textContent = nextScheduledEvent || '--';
+  if (document.activeElement !== $('stratLotsInput')) $('stratLotsInput').value = config.lots ?? 1;
+  if (document.activeElement !== $('stratCutoffInput')) $('stratCutoffInput').value = config.entryCutoffIst || '15:00:00';
+
+  $('breezeModeSelect').value = breezeMode || 'MOCK';
+  $('breezeCredsRow').classList.toggle('hidden', (breezeMode || 'MOCK') !== 'LIVE');
+
+  const brOk = breezeStatus?.connected;
+  $('stratBreezeConn').textContent = `${breezeMode} · ${brOk ? 'CONNECTED' : 'DISCONNECTED'}`;
+  $('stratBreezeConn').className = brOk ? 'text-ok' : 'text-danger';
+
+  const mbOk = daily.apiStatus?.megabull?.ok;
+  $('stratMegaConn').textContent = `${megabullMode} · ${mbOk === true ? 'OK' : mbOk === false ? 'ERR' : 'READY'}`;
+  $('stratMegaConn').className = mbOk === false ? 'text-danger' : 'text-ok';
+
+  const sel = daily.selection;
+  $('stratNiftyLtp').textContent = sel?.niftyLtp ? fmtInr(sel.niftyLtp) : '--';
+  $('stratAtmStrike').textContent = sel?.atmStrike ?? '--';
+  $('stratExpiry').textContent = sel?.expiry ?? '--';
+  $('stratTriggeredSide').textContent = daily.triggeredSide
+    ? `${daily.triggeredSide} (${daily.disabledSide} disabled)`
+    : '--';
+
+  $('stratCeSym').textContent = sel?.ce?.tradingSymbol || '--';
+  $('stratPeSym').textContent = sel?.pe?.tradingSymbol || '--';
+  $('stratCeOhlc').textContent = formatOhlcText(daily.openingCandles?.CE);
+  $('stratPeOhlc').textContent = formatOhlcText(daily.openingCandles?.PE);
+  $('stratCandleValid').textContent = daily.openingCandles?.validated
+    ? 'VALIDATED'
+    : daily.openingCandles?.validationError ? 'INVALID' : 'Waiting';
+
+  $('stratCeTrig').textContent = daily.triggers?.CE ? fmtInr(daily.triggers.CE) : '--';
+  $('stratPeTrig').textContent = daily.triggers?.PE ? fmtInr(daily.triggers.PE) : '--';
+  $('stratCeLtp').textContent = daily.livePrices?.CE?.ltp ? fmtInr(daily.livePrices.CE.ltp) : '--';
+  $('stratPeLtp').textContent = daily.livePrices?.PE?.ltp ? fmtInr(daily.livePrices.PE.ltp) : '--';
+
+  const t = daily.trade || {};
+  $('stratEntryStatus').textContent = t.entryOrderStatus || 'No Entry';
+  $('stratEntryId').textContent = t.entryOrderId ? `#${t.entryOrderId}` : '--';
+  $('stratActualEntry').textContent = t.actualEntryPrice ? fmtInr(t.actualEntryPrice) : '--';
+  $('stratTradeQty').textContent = t.qty ?? '--';
+  $('stratTgtSl').textContent = t.target && t.stopLoss ? `₹${t.target} / ₹${t.stopLoss}` : '-- / --';
+  $('stratExitStatus').textContent = t.exitStatus || '--';
+  $('stratPnl').textContent = t.realizedPnl !== null && t.realizedPnl !== undefined ? fmtInr(t.realizedPnl) : '--';
+  $('stratPnl').className = t.realizedPnl > 0 ? 'text-ok' : t.realizedPnl < 0 ? 'text-danger' : '';
+  $('stratReason').textContent = daily.lastError || daily.reason || 'Ready.';
+}
+
+function renderStrategyLogs() {
+  const list = $('stratLogsList');
+  if (!appState.strategyLogs.length) {
+    list.innerHTML = '<div class="muted">No strategy events yet.</div>';
+    return;
+  }
+  list.innerHTML = '';
+  for (const log of appState.strategyLogs.slice(0, 80)) {
+    const div = document.createElement('div');
+    div.className = `strat-log-row cat-${log.category || 'STRATEGY'}`;
+    div.textContent = `[${log.category}] ${log.message}`;
+    list.appendChild(div);
+  }
 }
 
 wireEvents();

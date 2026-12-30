@@ -102,9 +102,102 @@ body {
   grid-template-columns: 1.05fr 1fr 1.15fr;
   gap: 12px;
   padding: 12px 16px;
-  height: calc(100vh - 104px);
-  min-height: 620px;
+  min-height: 640px;
 }
+
+/* AUTOMATED STRATEGY SECTION */
+.auto-section {
+  margin: 12px 16px 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.auto-header {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 10px 14px; background: var(--surface-2); border-bottom: 1px solid var(--border);
+}
+.auto-title-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.auto-title-group h2 { margin: 0; font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+.auto-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.auto-clock { font-family: var(--mono); font-size: 11.5px; }
+.toggle-wrap { display: flex; align-items: center; gap: 6px; cursor: pointer; font-weight: 600; font-size: 12px; }
+.toggle-wrap input { width: auto; cursor: pointer; }
+
+.auto-body { padding: 12px; }
+.auto-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+@media (max-width: 1380px) {
+  .auto-grid { grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 780px) {
+  .auto-grid { grid-template-columns: 1fr; }
+}
+
+.auto-card {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.auto-card-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.auto-card-head h3 { margin: 0; font-size: 12px; font-weight: 700; color: var(--text); }
+
+.kv-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.kv-grid > div {
+  background: var(--surface); border: 1px solid rgba(37, 48, 71, 0.7);
+  border-radius: 6px; padding: 5px 7px; display: flex; flex-direction: column; gap: 2px;
+}
+.kv-grid span { font-size: 10px; color: var(--muted); }
+.kv-grid strong { font-size: 11.5px; font-family: var(--mono); }
+.kv-grid input { padding: 2px 5px; font-size: 11px; font-family: var(--mono); }
+.inline-edit { display: flex; gap: 4px; align-items: center; }
+
+.breeze-box { border-top: 1px dashed var(--border); padding-top: 7px; display: flex; flex-direction: column; gap: 6px; }
+.breeze-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.breeze-head select { width: auto; padding: 3px 6px; font-size: 11px; }
+.breeze-creds { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+.breeze-creds button { grid-column: span 2; }
+
+.contract-split { display: flex; flex-direction: column; gap: 6px; }
+.contract-box {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px;
+  font-size: 11px; display: flex; flex-direction: column; gap: 2px;
+}
+.ce-box { border-left: 3px solid var(--ok); }
+.pe-box { border-left: 3px solid var(--danger); }
+.c-title { font-weight: 700; display: flex; justify-content: space-between; gap: 6px; }
+.c-ohlc, .c-trig { font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+.c-trig strong { color: var(--text); }
+.mono { font-family: var(--mono); }
+
+.strat-reason {
+  background: var(--surface); border-radius: 6px; padding: 6px 8px; font-size: 11px;
+  border: 1px solid rgba(37, 48, 71, 0.6);
+}
+.auto-logs-card { max-height: 250px; }
+.strat-logs-list {
+  flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 4px;
+  font-family: var(--mono); font-size: 10.5px;
+}
+.strat-log-row {
+  padding: 4px 6px; background: var(--surface); border-radius: 5px;
+  border-left: 2px solid var(--border); word-break: break-word;
+}
+.strat-log-row.cat-STATE { border-left-color: var(--accent); }
+.strat-log-row.cat-ORDER { border-left-color: var(--ok); }
+.strat-log-row.cat-ERROR { border-left-color: var(--danger); color: #fca5a5; }
+.strat-log-row.cat-STRATEGY { border-left-color: #22d3ee; }
+
+.st-MONITORING_CE_PE, .st-COLLECTING_OPENING_CANDLES, .st-POSITION_OPEN { background: var(--warn-bg); color: #fcd34d; }
+.st-TRADE_COMPLETED, .st-TARGET_HIT { background: var(--ok-bg); color: #6ee7b7; }
+.st-STOPLOSS_HIT, .st-NO_TRADE { background: rgba(148, 163, 184, 0.16); color: #cbd5e1; }
 
 @media (max-width: 1240px) {
   .workspace { grid-template-columns: 1fr; height: auto; }

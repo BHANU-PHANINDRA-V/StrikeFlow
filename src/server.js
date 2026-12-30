@@ -6,6 +6,13 @@ import { MegaBullClient, MegaBullApiError } from './megabullClient.js';
 import { MockMegaBullBroker } from './mockBroker.js';
 import { parseInstrumentsCsv } from './instrumentParser.js';
 import { BracketEngine } from './bracketEngine.js';
+import { BreezeClient, MockBreezeClient } from './breezeClient.js';
+import { MarketDataService } from './marketData.js';
+import { StrategyStore } from './strategyStore.js';
+import { TradeManager } from './tradeManager.js';
+import { StrategyEngine } from './strategyEngine.js';
+import { MarketScheduler } from './marketScheduler.js';
+import { getIstParts } from './istClock.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -56,8 +63,10 @@ function readJsonBody(req) {
 }
 
 export function createStrikeFlowServer(options = {}) {
+  const nowProvider = options.nowProvider || (() => Date.now());
   const state = {
     mode: options.initialMode || 'MOCK', // 'MOCK' | 'LIVE'
+    breezeMode: options.initialBreezeMode || (options.initialMode === 'LIVE' ? 'LIVE' : 'MOCK'),
     apiKey: options.initialApiKey || process.env.MEGABULL_API_KEY || '',
     logs: [],
     sseClients: new Set(),
@@ -145,10 +154,90 @@ export function createStrikeFlowServer(options = {}) {
     };
   }
 
+  let tradeManager = null;
   const bracketEngine = new BracketEngine({
     adapterProvider: () => getAdapter(),
-    onUpdate: (bracket) => broadcast('bracket', bracket),
+    onUpdate: (bracket) => {
+      broadcast('bracket', bracket);
+      if (tradeManager) tradeManager.handleBracketUpdate(bracket);
+    },
   });
+
+  const strategyStore = new StrategyStore({
+    filePath: options.strategyStorePath,
+  });
+
+  const liveBreeze = new BreezeClient({
+    sdkFactory: options.breezeSdkFactory,
+    onLog: pushLog,
+    onStatusChange: () => broadcast('strategy', getStrategyPayload()),
+  });
+  const mockBreeze = new MockBreezeClient({
+    mockBroker,
+    nowProvider,
+    onLog: pushLog,
+  });
+
+  function getBreezeClient() {
+    return state.breezeMode === 'LIVE' ? liveBreeze : mockBreeze;
+  }
+
+  const marketData = new MarketDataService({
+    breezeProvider: () => getBreezeClient(),
+    nowProvider,
+    maxLtpAgeMs: strategyStore.getConfig().maxLtpAgeMs,
+  });
+
+  let strategyEngine = null;
+  tradeManager = new TradeManager({
+    bracketEngine,
+    adapterProvider: () => getAdapter(),
+    store: strategyStore,
+    nowProvider,
+    onLog: (cat, msg, data) => strategyEngine?.log(cat, msg, data),
+    onTradeEvent: (ev) => strategyEngine?.handleTradeEvent(ev),
+  });
+
+  strategyEngine = new StrategyEngine({
+    store: strategyStore,
+    breezeProvider: () => getBreezeClient(),
+    megabullAdapterProvider: () => getAdapter(),
+    marketData,
+    tradeManager,
+    instrumentsProvider: () => state.instrumentsCache.niftyOptions,
+    syncInstrumentsFn: () => syncInstruments(),
+    nowProvider,
+    onStateChange: () => broadcast('strategy', getStrategyPayload()),
+    onLog: (entry) => broadcast('strategy_log', entry),
+  });
+
+  const marketScheduler = new MarketScheduler({
+    strategyEngine,
+    store: strategyStore,
+    nowProvider,
+    tickIntervalMs: options.schedulerTickMs || 1000,
+  });
+
+  function getStrategyPayload() {
+    return {
+      ...strategyEngine.getSnapshot(),
+      breezeMode: state.breezeMode,
+      megabullMode: state.mode,
+      nextScheduledEvent: marketScheduler.getNextScheduledEvent(),
+    };
+  }
+
+  if (options.enableScheduler !== false) {
+    marketScheduler.start();
+    const todayIst = getIstParts(nowProvider()).dateStr;
+    const cfg = strategyStore.getConfig();
+    const persisted = strategyStore.getDaily();
+    if (cfg.automationEnabled && persisted.tradingDate === todayIst) {
+      strategyEngine.resumeAfterRestart().catch((err) => {
+        strategyEngine.log('ERROR', `Restart recovery error: ${err.message}`);
+      });
+    }
+  }
 
   async function syncInstruments(overrideApiKey = null) {
     const adapter = getAdapter(overrideApiKey);
@@ -439,6 +528,94 @@ export function createStrikeFlowServer(options = {}) {
         return sendJson(res, 200, { ok: true });
       }
 
+      // --- Automated Strategy API ---
+      if (method === 'GET' && pathname === '/api/strategy/status') {
+        return sendJson(res, 200, getStrategyPayload());
+      }
+
+      if (method === 'POST' && pathname === '/api/strategy/config') {
+        const body = await readJsonBody(req);
+        if (body.paperMode === false) {
+          return sendJson(res, 400, { error: 'Real-money orders are disabled. StrikeFlow strategy runs strictly in paper-trading mode.' });
+        }
+        const patch = {};
+        if (typeof body.automationEnabled === 'boolean') patch.automationEnabled = body.automationEnabled;
+        if (body.lots !== undefined) patch.lots = Math.max(1, Math.floor(Number(body.lots) || 1));
+        if (body.targetPoints !== undefined && Number(body.targetPoints) > 0) patch.targetPoints = Number(body.targetPoints);
+        if (body.stopLossPoints !== undefined && Number(body.stopLossPoints) > 0) patch.stopLossPoints = Number(body.stopLossPoints);
+        if (body.triggerBuffer !== undefined && Number(body.triggerBuffer) >= 0) patch.triggerBuffer = Number(body.triggerBuffer);
+        if (typeof body.entryCutoffIst === 'string' && /^\d{2}:\d{2}(:\d{2})?$/.test(body.entryCutoffIst)) {
+          patch.entryCutoffIst = body.entryCutoffIst.length === 5 ? `${body.entryCutoffIst}:00` : body.entryCutoffIst;
+        }
+        if (Array.isArray(body.holidays)) patch.holidays = body.holidays;
+        if (body.trailingStopLoss && typeof body.trailingStopLoss === 'object') {
+          patch.trailingStopLoss = {
+            enabled: Boolean(body.trailingStopLoss.enabled),
+            stepPoints: body.trailingStopLoss.stepPoints ? Number(body.trailingStopLoss.stepPoints) : null,
+          };
+        }
+
+        const updated = strategyStore.updateConfig(patch);
+        strategyEngine.log('STRATEGY', `Automation config updated (enabled=${updated.automationEnabled}, lots=${updated.lots}, target=+${updated.targetPoints}, SL=-${updated.stopLossPoints}).`);
+        if (updated.automationEnabled) {
+          await marketScheduler.tick();
+        }
+        const payload = getStrategyPayload();
+        broadcast('strategy', payload);
+        return sendJson(res, 200, payload);
+      }
+
+      if (method === 'POST' && pathname === '/api/strategy/breeze/connect') {
+        const body = await readJsonBody(req);
+        if (body.breezeMode === 'MOCK') {
+          state.breezeMode = 'MOCK';
+          await mockBreeze.connect();
+        } else {
+          state.breezeMode = 'LIVE';
+          await liveBreeze.connect({
+            appKey: body.appKey,
+            secretKey: body.secretKey,
+            sessionToken: body.sessionToken,
+          });
+        }
+        strategyEngine.log('API_RES', `Breeze data provider set to ${state.breezeMode} (${getBreezeClient().getStatus().connected ? 'CONNECTED' : 'DISCONNECTED'}).`);
+        const payload = getStrategyPayload();
+        broadcast('strategy', payload);
+        return sendJson(res, 200, payload);
+      }
+
+      if (method === 'POST' && pathname === '/api/strategy/breeze/mode') {
+        const body = await readJsonBody(req);
+        if (body.breezeMode === 'MOCK' || body.breezeMode === 'LIVE') {
+          state.breezeMode = body.breezeMode;
+        }
+        const payload = getStrategyPayload();
+        broadcast('strategy', payload);
+        return sendJson(res, 200, payload);
+      }
+
+      if (method === 'POST' && pathname === '/api/strategy/emergency-stop') {
+        const body = await readJsonBody(req);
+        await strategyEngine.emergencyStop(body.reason || 'Manual emergency stop triggered');
+        const payload = getStrategyPayload();
+        broadcast('strategy', payload);
+        return sendJson(res, 200, payload);
+      }
+
+      if (method === 'GET' && pathname === '/api/strategy/logs') {
+        return sendJson(res, 200, strategyStore.getLogs());
+      }
+
+      if (method === 'DELETE' && pathname === '/api/strategy/logs') {
+        strategyStore.clearLogs();
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (method === 'POST' && pathname === '/api/strategy/tick') {
+        const snap = await marketScheduler.tick();
+        return sendJson(res, 200, { ...snap, breezeMode: state.breezeMode, megabullMode: state.mode, nextScheduledEvent: marketScheduler.getNextScheduledEvent() });
+      }
+
       // Static frontend files
       const safeRelPath = pathname === '/' ? '/index.html' : pathname;
       const resolvedPath = path.resolve(PUBLIC_DIR, `.${safeRelPath}`);
@@ -464,9 +641,24 @@ export function createStrikeFlowServer(options = {}) {
 
   server.on('close', () => {
     bracketEngine.stopLoop();
+    marketScheduler.stop();
+    liveBreeze.disconnect();
+    mockBreeze.disconnect();
   });
 
-  return { server, state, bracketEngine, mockBroker };
+  return {
+    server,
+    state,
+    bracketEngine,
+    mockBroker,
+    strategyStore,
+    strategyEngine,
+    marketScheduler,
+    tradeManager,
+    marketData,
+    liveBreeze,
+    mockBreeze,
+  };
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === __filename;

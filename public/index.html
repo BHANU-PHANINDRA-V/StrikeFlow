@@ -55,6 +55,123 @@
     <button id="btnCloseBanner" class="btn-icon" title="Dismiss">&times;</button>
   </div>
 
+  <!-- AUTOMATED STRATEGY DASHBOARD (IST) -->
+  <section id="autoStrategySection" class="auto-section">
+    <div class="auto-header">
+      <div class="auto-title-group">
+        <h2>Automated Strategy <span class="badge badge-accent">First 3-Min Candle &middot; IST</span></h2>
+        <span id="stratPaperBadge" class="badge badge-ce">PAPER TRADING ONLY</span>
+        <span id="stratStatePill" class="status-pill st-IDLE">IDLE</span>
+      </div>
+      <div class="auto-controls">
+        <div class="auto-clock">
+          <span class="muted">IST:</span> <strong id="stratIstClock">--:--:-- IST</strong>
+          <span class="muted">&middot; Date:</span> <strong id="stratDate">--</strong>
+        </div>
+        <label class="toggle-wrap" title="Automation is disabled by default on fresh deployment">
+          <input id="chkAutoEnabled" type="checkbox" />
+          <span>Enable Automation</span>
+        </label>
+        <button id="btnEmergencyStop" class="btn btn-xs btn-danger-soft">Emergency Stop</button>
+        <button id="btnToggleAutoPanel" class="btn btn-xs btn-secondary">Hide Strategy</button>
+      </div>
+    </div>
+
+    <div id="autoStrategyBody" class="auto-body">
+      <div class="auto-grid">
+        <!-- Card 1: Status & Breeze Config -->
+        <div class="auto-card">
+          <div class="auto-card-head">
+            <h3>Strategy Status &amp; APIs</h3>
+            <span id="stratNextEvent" class="badge">Automation disabled</span>
+          </div>
+          <div class="kv-grid">
+            <div><span>Breeze Data</span><strong id="stratBreezeConn">--</strong></div>
+            <div><span>MegaBull Paper</span><strong id="stratMegaConn">--</strong></div>
+            <div><span>Lots (1 Lot Default)</span>
+              <div class="inline-edit">
+                <input id="stratLotsInput" type="number" min="1" max="50" value="1" />
+                <button id="btnSaveStratCfg" class="btn btn-xs btn-secondary">Save</button>
+              </div>
+            </div>
+            <div><span>Entry Cutoff (IST)</span><input id="stratCutoffInput" type="text" value="15:00:00" /></div>
+          </div>
+
+          <div class="breeze-box">
+            <div class="breeze-head">
+              <span class="muted">Breeze Market Data Feed</span>
+              <select id="breezeModeSelect">
+                <option value="MOCK">Mock Breeze Feed</option>
+                <option value="LIVE">Live Breeze API</option>
+              </select>
+            </div>
+            <div id="breezeCredsRow" class="breeze-creds hidden">
+              <input id="breezeAppKey" type="password" placeholder="Breeze App Key" autocomplete="off" />
+              <input id="breezeSecretKey" type="password" placeholder="Breeze Secret Key" autocomplete="off" />
+              <input id="breezeSessionToken" type="password" placeholder="Daily Session Token" autocomplete="off" />
+              <button id="btnConnectBreeze" class="btn btn-xs btn-primary">Connect Breeze</button>
+            </div>
+            <div id="breezeMsg" class="muted"></div>
+          </div>
+        </div>
+
+        <!-- Card 2: Selected Instruments & Opening Candles -->
+        <div class="auto-card">
+          <div class="auto-card-head">
+            <h3>Selected Instruments &amp; 3m Candle</h3>
+            <span id="stratCandleValid" class="badge">Waiting</span>
+          </div>
+          <div class="kv-grid">
+            <div><span>NIFTY Spot LTP</span><strong id="stratNiftyLtp">--</strong></div>
+            <div><span>ATM Strike</span><strong id="stratAtmStrike">--</strong></div>
+            <div><span>Weekly Expiry</span><strong id="stratExpiry">--</strong></div>
+            <div><span>Triggered Side</span><strong id="stratTriggeredSide">--</strong></div>
+          </div>
+          <div class="contract-split">
+            <div class="contract-box ce-box">
+              <div class="c-title">CE (ATM - 200) <span id="stratCeSym" class="mono">--</span></div>
+              <div class="c-ohlc" id="stratCeOhlc">3m OHLC: --</div>
+              <div class="c-trig">Trigger: <strong id="stratCeTrig">--</strong> &middot; Live: <strong id="stratCeLtp">--</strong></div>
+            </div>
+            <div class="contract-box pe-box">
+              <div class="c-title">PE (ATM + 200) <span id="stratPeSym" class="mono">--</span></div>
+              <div class="c-ohlc" id="stratPeOhlc">3m OHLC: --</div>
+              <div class="c-trig">Trigger: <strong id="stratPeTrig">--</strong> &middot; Live: <strong id="stratPeLtp">--</strong></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card 3: Automated Trade Details -->
+        <div class="auto-card">
+          <div class="auto-card-head">
+            <h3>Automated Trade Details</h3>
+            <span id="stratEntryStatus" class="badge">No Entry</span>
+          </div>
+          <div class="kv-grid">
+            <div><span>Entry Order ID</span><strong id="stratEntryId">--</strong></div>
+            <div><span>Actual Entry Price</span><strong id="stratActualEntry">--</strong></div>
+            <div><span>Quantity</span><strong id="stratTradeQty">--</strong></div>
+            <div><span>Target (+10) / SL (-5)</span><strong id="stratTgtSl">-- / --</strong></div>
+            <div><span>Exit Status</span><strong id="stratExitStatus">--</strong></div>
+            <div><span>Realized P&amp;L</span><strong id="stratPnl">--</strong></div>
+          </div>
+          <div id="stratReason" class="strat-reason muted">Waiting for 09:00 IST initialization when enabled.</div>
+        </div>
+
+        <!-- Card 4: Strategy Event Logs -->
+        <div class="auto-card auto-logs-card">
+          <div class="auto-card-head">
+            <h3>Strategy Logs (IST)</h3>
+            <button id="btnClearStratLogs" class="btn btn-xs btn-secondary">Clear</button>
+          </div>
+          <div id="stratLogsList" class="strat-logs-list">
+            <div class="muted">No strategy events yet.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <main class="workspace">
     <!-- LEFT: NIFTY OPTIONS SEARCH -->
     <section class="panel panel-search">

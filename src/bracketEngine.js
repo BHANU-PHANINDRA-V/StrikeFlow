@@ -20,6 +20,8 @@ export function validateBracketInput(input, currentLtp = null, lotSize = null) {
   const entryPrice = input.entryPrice !== undefined && input.entryPrice !== '' ? Number(input.entryPrice) : null;
   const stopLoss = input.stopLoss !== undefined && input.stopLoss !== '' ? Number(input.stopLoss) : null;
   const target = input.target !== undefined && input.target !== '' ? Number(input.target) : null;
+  const slPoints = input.slPoints !== undefined && input.slPoints !== null ? Number(input.slPoints) : null;
+  const targetPoints = input.targetPoints !== undefined && input.targetPoints !== null ? Number(input.targetPoints) : null;
 
   if (!input.instrumentToken) errors.push('Instrument token is required.');
   if (!['BUY', 'SELL'].includes(side)) errors.push('Side must be BUY or SELL.');
@@ -42,7 +44,7 @@ export function validateBracketInput(input, currentLtp = null, lotSize = null) {
   const refEntry = entryOrderType === 'LIMIT' ? entryPrice : currentLtp;
 
   if (strategy !== 'ENTRY_ONLY') {
-    if (!stopLoss && !target) {
+    if (!stopLoss && !target && !slPoints && !targetPoints) {
       errors.push('Specify at least a Stop-Loss or a Target for bracket execution.');
     }
     if (stopLoss !== null && stopLoss <= 0) {
@@ -50,6 +52,12 @@ export function validateBracketInput(input, currentLtp = null, lotSize = null) {
     }
     if (target !== null && target <= 0) {
       errors.push('Target price must be greater than 0.');
+    }
+    if (slPoints !== null && slPoints <= 0) {
+      errors.push('Stop-Loss points must be greater than 0.');
+    }
+    if (targetPoints !== null && targetPoints <= 0) {
+      errors.push('Target points must be greater than 0.');
     }
 
     if (refEntry && refEntry > 0) {
@@ -85,6 +93,8 @@ export function validateBracketInput(input, currentLtp = null, lotSize = null) {
       entryPrice,
       stopLoss,
       target,
+      slPoints,
+      targetPoints,
     },
   };
 }
@@ -171,11 +181,15 @@ export class BracketEngine {
       bracket.entryOrderId = entryOrder.id;
       if (entryOrder.status === 'COMPLETE') {
         bracket.entryFillPrice = entryOrder.price;
+        this._applyFillDerivedLevels(bracket);
         this._emit(bracket, `Entry order #${entryOrder.id} COMPLETE at ₹${entryOrder.price}`);
         await this._armExits(bracket, adapter);
+      } else if (entryOrder.status === 'REJECTED' || entryOrder.status === 'FAILED' || entryOrder.status === 'CANCELLED') {
+        bracket.status = 'ERROR';
+        this._emit(bracket, `Entry order #${entryOrder.id} ${entryOrder.status}: ${entryOrder.msg || 'Rejected'}`);
       } else {
         bracket.status = 'ENTRY_PENDING';
-        this._emit(bracket, `Entry order #${entryOrder.id} is PENDING (${cfg.entryOrderType} @ ₹${cfg.entryPrice})`);
+        this._emit(bracket, `Entry order #${entryOrder.id} is ${entryOrder.status || 'PENDING'} (${cfg.entryOrderType} @ ₹${cfg.entryPrice || 'MKT'})`);
       }
 
       this._ensureLoop();
@@ -185,6 +199,69 @@ export class BracketEngine {
       this._emit(bracket, `Entry failed: ${err.message}`);
       throw err;
     }
+  }
+
+  _applyFillDerivedLevels(bracket) {
+    if (bracket.entryFillPrice == null) return;
+    if (bracket.slPoints != null) {
+      const sl = bracket.side === 'BUY'
+        ? bracket.entryFillPrice - bracket.slPoints
+        : bracket.entryFillPrice + bracket.slPoints;
+      bracket.stopLoss = Math.max(0.05, Number(sl.toFixed(2)));
+    }
+    if (bracket.targetPoints != null) {
+      const tgt = bracket.side === 'BUY'
+        ? bracket.entryFillPrice + bracket.targetPoints
+        : bracket.entryFillPrice - bracket.targetPoints;
+      bracket.target = Math.max(0.05, Number(tgt.toFixed(2)));
+    }
+  }
+
+  /**
+   * Reattaches an existing filled or pending entry order (e.g. after server restart or reconciled order)
+   * without placing a duplicate entry order.
+   */
+  async attachExistingEntry(cfg, entryOrder) {
+    const adapter = this.adapterProvider();
+    const id = cfg.id || `BRK-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
+    const bracket = {
+      id,
+      instrumentToken: String(cfg.instrumentToken),
+      tradingSymbol: cfg.tradingSymbol || String(cfg.instrumentToken),
+      qty: Number(cfg.qty),
+      side: cfg.side || 'BUY',
+      duration: cfg.duration || 'MIS',
+      entryOrderType: cfg.entryOrderType || 'MKT',
+      strategy: cfg.strategy || 'SAFE_OCO',
+      entryPrice: cfg.entryPrice ?? null,
+      stopLoss: cfg.stopLoss ?? null,
+      target: cfg.target ?? null,
+      slPoints: cfg.slPoints ?? null,
+      targetPoints: cfg.targetPoints ?? null,
+      mode: adapter.mode,
+      status: 'ENTRY_PENDING',
+      lastLtp: null,
+      entryOrderId: entryOrder.id,
+      entryFillPrice: entryOrder.status === 'COMPLETE' ? entryOrder.price : null,
+      slOrderId: null,
+      targetOrderId: null,
+      exitOrderId: null,
+      exitFillPrice: null,
+      realizedPnl: null,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      events: [],
+    };
+    this.brackets.set(id, bracket);
+    if (entryOrder.status === 'COMPLETE') {
+      this._applyFillDerivedLevels(bracket);
+      this._emit(bracket, `Attached COMPLETE entry #${entryOrder.id} @ ₹${entryOrder.price}`);
+      await this._armExits(bracket, adapter);
+    } else {
+      this._emit(bracket, `Attached ${entryOrder.status || 'PENDING'} entry #${entryOrder.id}`);
+    }
+    this._ensureLoop();
+    return bracket;
   }
 
   async _armExits(bracket, adapter) {
@@ -425,10 +502,11 @@ export class BracketEngine {
           const entryOrder = byId.get(String(bracket.entryOrderId));
           if (entryOrder && entryOrder.status === 'COMPLETE') {
             bracket.entryFillPrice = entryOrder.price;
-            this._emit(bracket, `Entry LIMIT #${entryOrder.id} filled @ ₹${entryOrder.price}`);
+            this._applyFillDerivedLevels(bracket);
+            this._emit(bracket, `Entry order #${entryOrder.id} filled @ ₹${entryOrder.price}`);
             await this._armExits(bracket, adapter);
-          } else if (entryOrder && (entryOrder.status === 'CANCELLED' || entryOrder.status === 'FAILED')) {
-            bracket.status = 'CANCELLED';
+          } else if (entryOrder && (entryOrder.status === 'CANCELLED' || entryOrder.status === 'FAILED' || entryOrder.status === 'REJECTED')) {
+            bracket.status = entryOrder.status === 'CANCELLED' ? 'CANCELLED' : 'ERROR';
             this._emit(bracket, `Entry order #${entryOrder.id} became ${entryOrder.status}.`);
           }
         } else if (bracket.status === 'ACTIVE_PROTECTED') {
