@@ -155,6 +155,27 @@ test('IST clock & option selection select ATM - 200 CE and ATM + 200 PE dynamica
   assert.equal(sel.ce.breeze.right, 'call');
   assert.equal(sel.pe.breeze.right, 'put');
   assert.equal(sel.ce.breeze.expiryDateIso, '2026-12-31T06:00:00.000Z');
+
+  // Verify live 3-column MegaBull CSV compact weekly & monthly codes (no lotSize/expiry columns)
+  const liveCsv = [
+    'tradingSymbol,instrumentName,instrumentToken',
+    'NIFTY2710525600CE,NIFTY 05 JAN 25600 CE,11242001',
+    'NIFTY2710526000PE,NIFTY 05 JAN 26000 PE,11242002',
+    'NIFTY27JAN25800CE,NIFTY 25 JAN 25800 CE,15140001',
+  ].join('\n');
+  const liveParsed = parseInstrumentsCsv(liveCsv);
+  const liveSel = selectStrategyContracts({
+    niftyLtp: 25800,
+    niftyOptions: liveParsed.niftyOptions,
+    tradingDateIst: '2027-01-01',
+    fallbackLotSize: 65,
+  });
+  assert.equal(liveSel.expiry, '2027-01-05');
+  assert.equal(liveSel.ce.strike, 25600);
+  assert.equal(liveSel.pe.strike, 26000);
+  assert.equal(liveSel.ce.lotSize, 65);
+  assert.equal(liveSel.ce.breeze.expiryDateIso, '2027-01-05T06:00:00.000Z');
+  assert.equal(liveSel.ce.breeze.expiryDateDmy, '05-Jan-2027');
 });
 
 test('1. CE triggers first -> executes CE only, disables PE, sets Target=+10 & SL=-5', async () => {

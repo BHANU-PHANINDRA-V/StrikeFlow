@@ -250,12 +250,23 @@ export class StrategyEngine {
 
       const cfg = this.store.getConfig();
       const niftyOptions = this.instrumentsProvider();
+      let fallbackLotSize = Number(cfg.defaultNiftyLotSize || 65);
+      try {
+        const positions = await this.megabullAdapterProvider().getPositions();
+        const niftyPos = Array.isArray(positions)
+          ? positions.find((p) => /^NIFTY\b/i.test(p.instrumentName || '') && Number(p.lotSize) > 0)
+          : null;
+        if (niftyPos) fallbackLotSize = Number(niftyPos.lotSize);
+      } catch {
+        // use configured fallback lot size
+      }
       const selection = selectStrategyContracts({
         niftyLtp: spot.ltp,
         niftyOptions,
         tradingDateIst: dateIst,
         ceOffset: cfg.ceOffset,
         peOffset: cfg.peOffset,
+        fallbackLotSize,
       });
 
       this.log('STRATEGY', `ATM strike identified: ${selection.atmStrike} (Expiry: ${selection.expiry})`);

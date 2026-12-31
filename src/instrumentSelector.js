@@ -77,7 +77,7 @@ function findClosestOption(candidates, targetStrike) {
   return { option: best, exact: false };
 }
 
-function buildSelectedContract(megaBullOpt) {
+function buildSelectedContract(megaBullOpt, fallbackLotSize = 65) {
   const breeze = toBreezeOptionContract(megaBullOpt);
   return {
     tradingSymbol: megaBullOpt.tradingSymbol,
@@ -86,7 +86,7 @@ function buildSelectedContract(megaBullOpt) {
     optionType: megaBullOpt.optionType,
     expiry: megaBullOpt.expiry,
     instrumentToken: String(megaBullOpt.instrumentToken),
-    lotSize: Number(megaBullOpt.lotSize || 75),
+    lotSize: Number(megaBullOpt.lotSize || fallbackLotSize),
     exchange: megaBullOpt.exchange || 'NFO',
     segment: megaBullOpt.segment || 'NFO-OPT',
     breeze: {
@@ -106,6 +106,7 @@ function buildSelectedContract(megaBullOpt) {
  *   tradingDateIst: string,
  *   ceOffset?: number,
  *   peOffset?: number,
+ *   fallbackLotSize?: number,
  * }} params
  */
 export function selectStrategyContracts({
@@ -114,6 +115,7 @@ export function selectStrategyContracts({
   tradingDateIst,
   ceOffset = -200,
   peOffset = 200,
+  fallbackLotSize = 65,
 }) {
   const expiry = selectNearestWeeklyExpiry(niftyOptions, tradingDateIst);
   const forExpiry = niftyOptions.filter((o) => o.expiry === expiry);
@@ -137,8 +139,8 @@ export function selectStrategyContracts({
     throw new Error(`Could not locate CE (${desiredCeStrike}) and PE (${desiredPeStrike}) for expiry ${expiry}.`);
   }
 
-  const ce = buildSelectedContract(ceMatch.option);
-  const pe = buildSelectedContract(peMatch.option);
+  const ce = buildSelectedContract(ceMatch.option, fallbackLotSize);
+  const pe = buildSelectedContract(peMatch.option, fallbackLotSize);
 
   return {
     niftyLtp: Number(niftyLtp),

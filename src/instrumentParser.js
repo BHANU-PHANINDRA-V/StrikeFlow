@@ -114,21 +114,49 @@ export function parseNiftyOptionSymbol(tradingSymbol = '', instrumentName = '') 
   };
 }
 
+const NSE_WEEKLY_MONTH_MAP = {
+  '1': '01', '2': '02', '3': '03', '4': '04', '5': '05', '6': '06',
+  '7': '07', '8': '08', '9': '09', O: '10', N: '11', D: '12',
+};
+
 /**
- * Formats an expiry string into a clean readable label if possible.
+ * Formats an expiry string into a clean ISO YYYY-MM-DD label whenever determinable.
+ * Handles ISO dates, NSE compact weekly codes (e.g. "27105", "26O15", "26D30"),
+ * DDMMMYY codes (e.g. "31DEC26"), and monthly codes combined with instrumentName day ("NIFTY 25 JAN 20950 CE").
  * @param {string|null} rawExpiry
  * @param {string|null} expiryCode
+ * @param {string|null} [instrumentName]
  * @returns {string}
  */
-export function normalizeExpiryLabel(rawExpiry, expiryCode) {
+export function normalizeExpiryLabel(rawExpiry, expiryCode, instrumentName = '') {
   if (rawExpiry && rawExpiry !== 'null') {
     const isoMatch = rawExpiry.match(/^(\d{4})-(\d{2})-(\d{2})/);
     if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
     return rawExpiry;
   }
   if (!expiryCode) return 'UNKNOWN';
+
+  // Weekly compact NSE format: YYMDD where M is 1-9 or O/N/D (e.g. 27105 -> 2027-01-05, 26O15 -> 2026-10-15)
+  const weekly = expiryCode.match(/^(\d{2})([1-9OND])(\d{2})$/);
+  if (weekly && NSE_WEEKLY_MONTH_MAP[weekly[2]]) {
+    return `20${weekly[1]}-${NSE_WEEKLY_MONTH_MAP[weekly[2]]}-${weekly[3]}`;
+  }
+
+  // DDMMMYY or DDMMMYYYY (e.g. 31DEC26 -> 2026-12-31)
+  const ddmmyy = expiryCode.match(/^(\d{1,2})([A-Z]{3})(\d{2,4})$/);
+  if (ddmmyy && MONTH_MAP[ddmmyy[2]]) {
+    const year = ddmmyy[3].length === 2 ? `20${ddmmyy[3]}` : ddmmyy[3];
+    return `${year}-${MONTH_MAP[ddmmyy[2]]}-${ddmmyy[1].padStart(2, '0')}`;
+  }
+
+  // Monthly format YYMMM (e.g. 27JAN) — extract day from instrumentName if present ("NIFTY 25 JAN 20950 CE")
   const monthly = expiryCode.match(/^(\d{2})([A-Z]{3})$/);
   if (monthly && MONTH_MAP[monthly[2]]) {
+    const mm = MONTH_MAP[monthly[2]];
+    const nameMatch = String(instrumentName || '').toUpperCase().match(new RegExp(`\\b(\\d{1,2})\\s*${monthly[2]}\\b`));
+    if (nameMatch) {
+      return `20${monthly[1]}-${mm}-${nameMatch[1].padStart(2, '0')}`;
+    }
     return `20${monthly[1]}-${monthly[2]}`;
   }
   return expiryCode;
@@ -209,7 +237,7 @@ export function parseInstrumentsCsv(csvText) {
           segment: segment || 'NFO-OPT',
           strike,
           optionType,
-          expiry: normalizeExpiryLabel(rawExpiry, parsed.expiryCode),
+          expiry: normalizeExpiryLabel(rawExpiry, parsed.expiryCode, item.instrumentName),
           lotSize: item.lotSize || null,
         });
       }

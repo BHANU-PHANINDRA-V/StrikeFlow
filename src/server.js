@@ -499,7 +499,7 @@ export function createStrikeFlowServer(options = {}) {
         const body = await readJsonBody(req);
         const inst = state.instrumentsCache.instruments.find((i) => i.instrumentToken === String(body.instrumentToken))
           || state.instrumentsCache.niftyOptions.find((i) => i.instrumentToken === String(body.instrumentToken));
-        const lotSize = inst?.lotSize || (state.mode === 'MOCK' ? 75 : null);
+        const lotSize = inst?.lotSize || (state.mode === 'MOCK' ? 75 : 65);
         const bracket = await bracketEngine.execute(body, lotSize);
         return sendJson(res, 200, bracket);
       }

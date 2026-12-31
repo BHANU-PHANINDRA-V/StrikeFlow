@@ -5,6 +5,7 @@ export const DEFAULT_CONFIG = {
   automationEnabled: false,
   paperMode: true,
   lots: 1,
+  defaultNiftyLotSize: 65,
   targetPoints: 10,
   stopLossPoints: 5,
   triggerBuffer: 0.10,

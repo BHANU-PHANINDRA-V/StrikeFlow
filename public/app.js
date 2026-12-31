@@ -261,14 +261,14 @@ async function selectOption(item) {
   renderOptionsTable();
   $('selectedCard').classList.remove('empty-state');
   $('selSymbol').textContent = item.tradingSymbol;
-  $('selMeta').textContent = `Token: ${item.instrumentToken} · Lot Size: ${item.lotSize || 75} · Expiry: ${item.expiry || '--'}`;
+  $('selMeta').textContent = `Token: ${item.instrumentToken} · Lot Size: ${item.lotSize || (appState.mode === 'MOCK' ? 75 : 65)} · Expiry: ${item.expiry || '--'}`;
   $('selectedBadge').textContent = item.optionType ? `${item.strike} ${item.optionType}` : item.instrumentToken;
   $('selectedBadge').className = `badge ${item.optionType === 'CE' ? 'badge-ce' : item.optionType === 'PE' ? 'badge-pe' : 'badge-accent'}`;
   $('btnFetchSelLtp').disabled = false;
   $('btnExecute').disabled = false;
   $('mockSimControls').classList.toggle('hidden', appState.mode !== 'MOCK');
 
-  const lotSize = item.lotSize || 75;
+  const lotSize = item.lotSize || (appState.mode === 'MOCK' ? 75 : 65);
   $('inputLotSize').value = lotSize;
   $('inputQty').value = Number($('inputLots').value || 1) * lotSize;
 
