@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const DEFAULT_CONFIG = {
-  automationEnabled: false,
+  automationEnabled: process.env.AUTO_ENABLE_STRATEGY !== 'false',
   paperMode: true,
   lots: 1,
   defaultNiftyLotSize: 65,

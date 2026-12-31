@@ -24,7 +24,7 @@
 - **Strict Broker Isolation:** Process-level network and SDK guards ensure **zero real-money orders can ever be sent to ICICI Direct**.
 
 > **Live Deployment:** https://strikeflow-a58e.onrender.com  
-> *Automation starts disabled by default on every fresh deployment until explicitly enabled in the dashboard.*
+> *Automation is enabled automatically on startup (`AUTO_ENABLE_STRATEGY=true` by default) and runs on the `Asia/Kolkata` schedule using NIFTY lot size **65**, stopping automatically once the daily trade completes or `NO_TRADE` is reached.*
 
 ---
 
@@ -173,7 +173,7 @@ Open `http://127.0.0.1:3456`.
 1. **Mock Testing (Zero Credentials):** Leave both the top bar on **Mock Simulator** and **Breeze Market Data Feed** on **Mock Breeze Feed**.
 2. **Live Breeze Market Data:** Switch **Breeze Market Data Feed** to **Live Breeze API**, enter your Breeze `App Key`, `Secret Key`, and today's `Session Token`, and click **Connect Breeze**.
 3. **Live MegaBull Paper Trading:** Generate an `api-key` from `https://trade.megabull.in`, switch the header toggle to **Live MegaBull API**, paste your key, and click **Connect & Sync**.
-4. **Enable Automation:** Check **Enable Automation** before **09:00 AM IST**.
+4. **Automatic Schedule:** Automation starts active by default (`09:00` → `09:08` → `09:15` → `09:18` IST) with no manual start click needed, and stops automatically once the daily trade completes or `NO_TRADE` is reached. (Set `MEGABULL_API_KEY`, `BREEZE_APP_KEY`, `BREEZE_SECRET_KEY`, and `BREEZE_SESSION_TOKEN` env vars for automatic `LIVE` mode on boot.)
 
 ### Run Automated Tests
 

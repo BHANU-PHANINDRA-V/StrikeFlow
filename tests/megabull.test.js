@@ -107,13 +107,13 @@ test('validateBracketInput enforces directional SL/Target and lot size rules', (
     stopLoss: 100,
     target: 150,
     strategy: 'SAFE_OCO',
-  }, 120, 75);
+  }, 120, 65);
   assert.equal(badLot.valid, false);
   assert.match(badLot.errors[0], /multiple of lot size/);
 
   const badSl = validateBracketInput({
     instrumentToken: '45001',
-    qty: 75,
+    qty: 65,
     side: 'BUY',
     duration: 'MIS',
     entryOrderType: 'LIMIT',
@@ -121,13 +121,13 @@ test('validateBracketInput enforces directional SL/Target and lot size rules', (
     stopLoss: 130,
     target: 150,
     strategy: 'SAFE_OCO',
-  }, 120, 75);
+  }, 120, 65);
   assert.equal(badSl.valid, false);
   assert.match(badSl.errors[0], /BELOW entry price/);
 
   const goodSell = validateBracketInput({
     instrumentToken: '45001',
-    qty: 75,
+    qty: 65,
     side: 'SELL',
     duration: 'MIS',
     entryOrderType: 'LIMIT',
@@ -135,7 +135,7 @@ test('validateBracketInput enforces directional SL/Target and lot size rules', (
     stopLoss: 140,
     target: 90,
     strategy: 'DUAL_OCO',
-  }, 120, 75);
+  }, 120, 65);
   assert.equal(goodSell.valid, true);
 });
 
@@ -169,7 +169,7 @@ test('End-to-end StrikeFlow server: search options + SAFE_OCO Limit Entry -> Tar
       body: JSON.stringify({
         instrumentToken: option.instrumentToken,
         tradingSymbol: option.tradingSymbol,
-        qty: 75,
+        qty: 65,
         side: 'BUY',
         duration: 'MIS',
         entryOrderType: 'LIMIT',
@@ -205,7 +205,7 @@ test('End-to-end StrikeFlow server: search options + SAFE_OCO Limit Entry -> Tar
     const b3 = bracketEngine.get(b1.id);
     assert.equal(b3.status, 'CLOSED_TARGET');
     assert.equal(b3.exitFillPrice, 121);
-    assert.equal(b3.realizedPnl, (121 - 95) * 75);
+    assert.equal(b3.realizedPnl, (121 - 95) * 65);
 
     // Confirm SL order was cancelled in MegaBull orders
     const ordersRes = await fetch(`${baseUrl}/api/orders`);
@@ -242,7 +242,7 @@ test('End-to-end StrikeFlow server: DUAL_OCO MKT Entry -> Stop-Loss Triggered & 
       body: JSON.stringify({
         instrumentToken: option.instrumentToken,
         tradingSymbol: option.tradingSymbol,
-        qty: 75,
+        qty: 65,
         side: 'BUY',
         duration: 'MIS',
         entryOrderType: 'MKT',
@@ -266,7 +266,7 @@ test('End-to-end StrikeFlow server: DUAL_OCO MKT Entry -> Stop-Loss Triggered & 
 
     const b2 = bracketEngine.get(b1.id);
     assert.equal(b2.status, 'CLOSED_SL');
-    assert.equal(b2.realizedPnl, (128 - 150) * 75);
+    assert.equal(b2.realizedPnl, (128 - 150) * 65);
 
     const ordersRes = await fetch(`${baseUrl}/api/orders`);
     const ordersJson = await ordersRes.json();
@@ -302,7 +302,7 @@ test('End-to-end StrikeFlow server: SAFE_OCO MKT Entry -> Stop-Loss Hit closes o
       body: JSON.stringify({
         instrumentToken: option.instrumentToken,
         tradingSymbol: option.tradingSymbol,
-        qty: 75,
+        qty: 65,
         side: 'BUY',
         duration: 'MIS',
         entryOrderType: 'MKT',
@@ -325,7 +325,7 @@ test('End-to-end StrikeFlow server: SAFE_OCO MKT Entry -> Stop-Loss Hit closes o
     const b2 = bracketEngine.get(b1.id);
     assert.equal(b2.status, 'CLOSED_SL');
     assert.equal(b2.exitFillPrice, 84);
-    assert.equal(b2.realizedPnl, (84 - 100) * 75);
+    assert.equal(b2.realizedPnl, (84 - 100) * 65);
 
     const ordersRes = await fetch(`${baseUrl}/api/orders`);
     const ordersJson = await ordersRes.json();
@@ -359,7 +359,7 @@ test('End-to-end StrikeFlow server: DUAL_OCO MKT Entry -> Target Hit cancels SL 
       body: JSON.stringify({
         instrumentToken: option.instrumentToken,
         tradingSymbol: option.tradingSymbol,
-        qty: 75,
+        qty: 65,
         side: 'BUY',
         duration: 'MIS',
         entryOrderType: 'MKT',
@@ -382,7 +382,7 @@ test('End-to-end StrikeFlow server: DUAL_OCO MKT Entry -> Target Hit cancels SL 
     const b2 = bracketEngine.get(b1.id);
     assert.equal(b2.status, 'CLOSED_TARGET');
     assert.equal(b2.exitFillPrice, 125);
-    assert.equal(b2.realizedPnl, (125 - 100) * 75);
+    assert.equal(b2.realizedPnl, (125 - 100) * 65);
 
     const ordersRes = await fetch(`${baseUrl}/api/orders`);
     const ordersJson = await ordersRes.json();

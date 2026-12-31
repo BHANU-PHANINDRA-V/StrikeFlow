@@ -67,10 +67,19 @@ function readJsonBody(req) {
 
 export function createStrikeFlowServer(options = {}) {
   const nowProvider = options.nowProvider || (() => Date.now());
+  const envMegaKey = (process.env.MEGABULL_API_KEY || '').trim();
+  const hasEnvBreeze = Boolean(
+    (process.env.BREEZE_APP_KEY || '').trim() &&
+    (process.env.BREEZE_SECRET_KEY || '').trim() &&
+    (process.env.BREEZE_SESSION_TOKEN || '').trim()
+  );
+  const resolvedMode = options.initialMode || (envMegaKey ? 'LIVE' : 'MOCK');
+  const resolvedBreezeMode = options.initialBreezeMode || (hasEnvBreeze ? 'LIVE' : (resolvedMode === 'LIVE' ? 'LIVE' : 'MOCK'));
+
   const state = {
-    mode: options.initialMode || 'MOCK', // 'MOCK' | 'LIVE'
-    breezeMode: options.initialBreezeMode || (options.initialMode === 'LIVE' ? 'LIVE' : 'MOCK'),
-    apiKey: options.initialApiKey || process.env.MEGABULL_API_KEY || '',
+    mode: resolvedMode, // 'MOCK' | 'LIVE'
+    breezeMode: resolvedBreezeMode,
+    apiKey: options.initialApiKey || envMegaKey,
     logs: [],
     sseClients: new Set(),
     instrumentsCache: {
@@ -104,8 +113,8 @@ export function createStrikeFlowServer(options = {}) {
   const liveClient = new MegaBullClient({ onLog: pushLog });
   const mockBroker = new MockMegaBullBroker({ onLog: pushLog });
 
-  // Pre-seed instruments cache from MockBroker on startup so UI is immediately usable in MOCK mode
-  {
+  // Pre-seed instruments cache from MockBroker only in MOCK mode
+  if (state.mode === 'MOCK') {
     const parsed = parseInstrumentsCsv(mockBroker.csvText);
     const expiries = Array.from(new Set(parsed.niftyOptions.map((o) => o.expiry))).sort();
     state.instrumentsCache = {
@@ -117,6 +126,8 @@ export function createStrikeFlowServer(options = {}) {
       niftyOptions: parsed.niftyOptions,
       expiries,
     };
+  } else if (state.apiKey && options.enableScheduler !== false) {
+    syncInstruments().catch(() => {});
   }
 
   function getAdapter(overrideApiKey = null) {
@@ -244,6 +255,10 @@ export function createStrikeFlowServer(options = {}) {
     if (cfg.automationEnabled && persisted.tradingDate === todayIst) {
       strategyEngine.resumeAfterRestart().catch((err) => {
         strategyEngine.log('ERROR', `Restart recovery error: ${err.message}`);
+      });
+    } else if (cfg.automationEnabled) {
+      marketScheduler.tick().catch((err) => {
+        strategyEngine.log('ERROR', `Startup scheduler error: ${err.message}`);
       });
     }
   }
@@ -499,7 +514,7 @@ export function createStrikeFlowServer(options = {}) {
         const body = await readJsonBody(req);
         const inst = state.instrumentsCache.instruments.find((i) => i.instrumentToken === String(body.instrumentToken))
           || state.instrumentsCache.niftyOptions.find((i) => i.instrumentToken === String(body.instrumentToken));
-        const lotSize = inst?.lotSize || (state.mode === 'MOCK' ? 75 : 65);
+        const lotSize = inst?.lotSize || 65;
         const bracket = await bracketEngine.execute(body, lotSize);
         return sendJson(res, 200, bracket);
       }

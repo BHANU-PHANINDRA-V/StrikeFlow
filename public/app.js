@@ -261,14 +261,14 @@ async function selectOption(item) {
   renderOptionsTable();
   $('selectedCard').classList.remove('empty-state');
   $('selSymbol').textContent = item.tradingSymbol;
-  $('selMeta').textContent = `Token: ${item.instrumentToken} · Lot Size: ${item.lotSize || (appState.mode === 'MOCK' ? 75 : 65)} · Expiry: ${item.expiry || '--'}`;
+  $('selMeta').textContent = `Token: ${item.instrumentToken} · Lot Size: ${item.lotSize || 65} · Expiry: ${item.expiry || '--'}`;
   $('selectedBadge').textContent = item.optionType ? `${item.strike} ${item.optionType}` : item.instrumentToken;
   $('selectedBadge').className = `badge ${item.optionType === 'CE' ? 'badge-ce' : item.optionType === 'PE' ? 'badge-pe' : 'badge-accent'}`;
   $('btnFetchSelLtp').disabled = false;
   $('btnExecute').disabled = false;
   $('mockSimControls').classList.toggle('hidden', appState.mode !== 'MOCK');
 
-  const lotSize = item.lotSize || (appState.mode === 'MOCK' ? 75 : 65);
+  const lotSize = item.lotSize || 65;
   $('inputLotSize').value = lotSize;
   $('inputQty').value = Number($('inputLots').value || 1) * lotSize;
 
@@ -353,7 +353,7 @@ async function submitBracketOrder(e) {
   const payload = {
     instrumentToken: appState.selectedOption.instrumentToken,
     tradingSymbol: appState.selectedOption.tradingSymbol,
-    lotSize: Number($('inputLotSize').value || 75),
+    lotSize: Number($('inputLotSize').value || 65),
     qty: Number($('inputQty').value),
     side: appState.side,
     duration: appState.duration,

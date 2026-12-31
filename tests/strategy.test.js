@@ -439,7 +439,7 @@ test('12 & 13. Entry order PENDING and PARTIAL fill -> waits until COMPLETE befo
 
     // Order completes at ₹121.50
     orders[0].status = 'COMPLETE';
-    orders[0].filledQty = 75;
+    orders[0].filledQty = 65;
     orders[0].price = 121.50;
     await h.bracketEngine.pollOnce({ skipTick: true });
 
@@ -475,7 +475,7 @@ test('14 & 16. Target hit (+10) -> exits MKT, cancels SL order, marks TRADE_COMP
     const d2 = h.store.getDaily();
     assert.equal(d2.state, 'TRADE_COMPLETED');
     assert.equal(d2.trade.exitFillPrice, 131.25);
-    assert.equal(d2.trade.realizedPnl, Number(((131.25 - 121.0) * 75).toFixed(2)));
+    assert.equal(d2.trade.realizedPnl, Number(((131.25 - 121.0) * 65).toFixed(2)));
 
     const orders = h.mockBroker.getOrders();
     assert.equal(orders.open.length, 0);
@@ -503,7 +503,7 @@ test('15. Stop-Loss hit (-5) -> exits cleanly, marks TRADE_COMPLETED with P&L', 
     const d2 = h.store.getDaily();
     assert.equal(d2.state, 'TRADE_COMPLETED');
     assert.equal(d2.trade.exitFillPrice, 115.5);
-    assert.equal(d2.trade.realizedPnl, Number(((115.5 - 121.0) * 75).toFixed(2)));
+    assert.equal(d2.trade.realizedPnl, Number(((115.5 - 121.0) * 65).toFixed(2)));
     assert.equal(h.mockBroker.getOrders().open.length, 0);
   } finally {
     h.bracketEngine.stopLoop();
@@ -758,7 +758,7 @@ test('FSM enforces strict state transitions and BreezeClient wraps SDK calls cle
   client.disconnect();
 });
 
-test('Server strategy HTTP endpoints: disabled by default, paper-only enforced, emergency stop works', async () => {
+test('Server strategy HTTP endpoints: auto-enabled by default, paper-only enforced, emergency stop works', async () => {
   const clock = makeClock('09:00:00', TEST_DATE);
   const { server, bracketEngine, mockBreeze } = createStrikeFlowServer({
     initialMode: 'MOCK',
@@ -774,7 +774,7 @@ test('Server strategy HTTP endpoints: disabled by default, paper-only enforced, 
     const statusRes = await fetch(`${baseUrl}/api/strategy/status`);
     assert.equal(statusRes.status, 200);
     const status = await statusRes.json();
-    assert.equal(status.config.automationEnabled, false);
+    assert.equal(status.config.automationEnabled, true);
     assert.equal(status.config.paperMode, true);
     assert.equal(status.daily.state, 'IDLE');
 

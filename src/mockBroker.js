@@ -3,7 +3,7 @@
  * Mirrors exact schemas from https://api.megabull.in/api-docs/api-key.
  */
 
-const LOT_SIZE = 75;
+const LOT_SIZE = 65;
 
 function buildMockCsvAndPrices() {
   const rows = ['tradingSymbol,instrumentName,instrumentToken,exchange,segment,expiry,lotSize,strike,optionType,lastPrice'];

@@ -69,9 +69,9 @@
           <span class="muted">IST:</span> <strong id="stratIstClock">--:--:-- IST</strong>
           <span class="muted">&middot; Date:</span> <strong id="stratDate">--</strong>
         </div>
-        <label class="toggle-wrap" title="Automation is disabled by default on fresh deployment">
-          <input id="chkAutoEnabled" type="checkbox" />
-          <span>Enable Automation</span>
+        <label class="toggle-wrap" title="Automation runs automatically on the IST schedule by default">
+          <input id="chkAutoEnabled" type="checkbox" checked />
+          <span>Auto Schedule Active</span>
         </label>
         <button id="btnEmergencyStop" class="btn btn-xs btn-danger-soft">Emergency Stop</button>
         <button id="btnToggleAutoPanel" class="btn btn-xs btn-secondary">Hide Strategy</button>
@@ -282,11 +282,11 @@
           </div>
           <div>
             <label for="inputLotSize">Lot Size</label>
-            <input id="inputLotSize" type="number" min="1" value="75" />
+            <input id="inputLotSize" type="number" min="1" value="65" />
           </div>
           <div>
             <label for="inputQty">Total Qty</label>
-            <input id="inputQty" type="number" min="1" max="9999" value="75" />
+            <input id="inputQty" type="number" min="1" max="9999" value="65" />
           </div>
         </div>
 
@@ -414,7 +414,7 @@
             <input id="rawPath" type="text" value="/api/user/my" placeholder="/api/..." />
             <button id="btnSendRaw" class="btn btn-xs btn-primary">Send (Live)</button>
           </div>
-          <textarea id="rawBody" rows="3" placeholder='Optional JSON body for POST/PUT, e.g. {"instrumentToken":"256265","qty":75,"type":"BUY","duration":"MIS","orderType":"MKT","price":0}'></textarea>
+          <textarea id="rawBody" rows="3" placeholder='Optional JSON body for POST/PUT, e.g. {"instrumentToken":"256265","qty":65,"type":"BUY","duration":"MIS","orderType":"MKT","price":0}'></textarea>
           <pre id="rawResult" class="raw-result hidden"></pre>
         </div>
 

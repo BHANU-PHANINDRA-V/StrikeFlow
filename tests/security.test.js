@@ -179,7 +179,7 @@ test('MegaBullClient and TradeManager reject non-paper hosts or Breeze adapters'
     () => tm.executeEntry({
       tradingDate: '2026-12-30',
       side: 'CE',
-      contract: { instrumentToken: '45001', tradingSymbol: 'NIFTY26DEC3124300CE', lotSize: 75 },
+      contract: { instrumentToken: '45001', tradingSymbol: 'NIFTY26DEC3124300CE', lotSize: 65 },
       triggerPrice: 120,
       paperMode: true,
     }),
