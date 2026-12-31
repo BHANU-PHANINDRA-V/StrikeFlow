@@ -681,6 +681,7 @@ if (isMain) {
   const HOST = process.env.HOST || '0.0.0.0';
   const { server } = createStrikeFlowServer();
   server.listen(PORT, HOST, () => {
-    console.log(`StrikeFlow MegaBull Terminal running at http://${HOST}:${PORT}`);
+    const browserHost = HOST === '0.0.0.0' || HOST === '::' ? '127.0.0.1' : HOST;
+    console.log(`StrikeFlow MegaBull Terminal running at http://${browserHost}:${PORT} (listening on ${HOST}:${PORT})`);
   });
 }
