@@ -594,6 +594,7 @@ test('18 & 19. Server restart during monitoring and after entry recovers persist
       _limitPrice: 0,
       _triggerPrice: 0,
     });
+    h3.mockBroker.nextOrderId = entryOrder.id + 10;
     await h3.engine.resumeAfterRestart();
     assert.equal(h3.store.getDaily().state, 'POSITION_OPEN');
 
@@ -601,6 +602,7 @@ test('18 & 19. Server restart during monitoring and after entry recovers persist
     h3.mockBroker.setMockLtp(ceTok, 131.5);
     await h3.bracketEngine.pollOnce({ skipTick: true });
     assert.equal(h3.store.getDaily().state, 'TRADE_COMPLETED');
+    assert.equal(h3.store.getDaily().trade.exitFillPrice, 131.5);
     h3.bracketEngine.stopLoop();
     h3.mockBreeze.disconnect();
   } finally {
@@ -808,6 +810,237 @@ test('Server strategy HTTP endpoints: auto-enabled by default, paper-only enforc
     const stopJson = await stopRes.json();
     assert.equal(stopJson.config.automationEnabled, false);
     assert.equal(stopJson.daily.state, 'NO_TRADE');
+  } finally {
+    bracketEngine.stopLoop();
+    mockBreeze.disconnect();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('24. Automated Strategy Trailing SL: optional target=null, activates at entry+2, trails +0.25 per +1 via live WS ticks', async () => {
+  const h = buildTestHarness();
+  try {
+    h.store.updateConfig({
+      targetPoints: null,
+      stopLossPoints: 5,
+      trailingStopLoss: {
+        enabled: true,
+        activationPoints: 2,
+        stepPoints: 1,
+        trailByPoints: 0.25,
+      },
+    });
+
+    await advanceThroughOpening(h, { ceHigh: 149.50, peHigh: 165.00 });
+    const d1 = h.store.getDaily();
+    assert.equal(d1.state, 'MONITORING_CE_PE');
+
+    // Trigger CE at 150.00 -> Entry=150, Initial SL=145, Target=null
+    h.mockBroker.setMockLtp(d1.selection.ce.instrumentToken, 150.00);
+    h.clock.setTime('09:20:00');
+    await h.engine.handleLiveTick({ optionType: 'CE', ltp: 150.00, timestampMs: h.clock.now() });
+
+    let d = h.store.getDaily();
+    assert.equal(d.state, 'POSITION_OPEN');
+    assert.equal(d.trade.actualEntryPrice, 150.00);
+    assert.equal(d.trade.target, null);
+    assert.equal(d.trade.initialStopLoss, 145.00);
+    assert.equal(d.trade.stopLoss, 145.00);
+    assert.equal(d.trade.trailing.activated, false);
+    assert.equal(d.trade.trailing.activationPrice, 152.00);
+
+    // Move CE via live Breeze WS tick to 151.80 (< 152) -> must NOT activate
+    h.mockBreeze.emitTick('CE', 151.80);
+    await new Promise((r) => setTimeout(r, 15));
+    d = h.store.getDaily();
+    assert.equal(d.trade.trailing.activated, false);
+    assert.equal(d.trade.stopLoss, 145.00);
+
+    // Move CE to 152.00 -> activates, SL remains 145.00
+    h.mockBreeze.emitTick('CE', 152.00);
+    await new Promise((r) => setTimeout(r, 15));
+    d = h.store.getDaily();
+    assert.equal(d.trade.trailing.activated, true);
+    assert.equal(d.trade.stopLoss, 145.00);
+
+    // Move CE to 154.00 -> +2 pts from 152 -> SL moves to 145.50
+    h.mockBreeze.emitTick('CE', 154.00);
+    await new Promise((r) => setTimeout(r, 25));
+    d = h.store.getDaily();
+    assert.equal(d.trade.trailing.stepsApplied, 2);
+    assert.equal(d.trade.stopLoss, 145.50);
+
+    const openSl = h.mockBroker.getOrders().open.find((o) => o.id === d.trade.slOrderId);
+    assert.ok(openSl);
+    assert.equal(openSl.triggerPrice, 145.50);
+
+    // Drop CE to 145.45 -> Trailing SL triggers exit via WS tick immediately
+    h.mockBreeze.emitTick('CE', 145.45);
+    await new Promise((r) => setTimeout(r, 25));
+    d = h.store.getDaily();
+    assert.equal(d.state, 'TRADE_COMPLETED');
+    assert.equal(d.trade.exitFillPrice, 145.45);
+    assert.equal(d.trade.realizedPnl, Number(((145.45 - 150.00) * 65).toFixed(2)));
+  } finally {
+    h.bracketEngine.stopLoop();
+    h.mockBreeze.disconnect();
+  }
+
+  // Sub-case: Never reaches entry+2 (152) -> actual initial SL (145) closes the trade
+  const hNoAct = buildTestHarness();
+  try {
+    hNoAct.store.updateConfig({
+      targetPoints: null,
+      stopLossPoints: 5,
+      trailingStopLoss: { enabled: true, activationPoints: 2, stepPoints: 1, trailByPoints: 0.25 },
+    });
+    await advanceThroughOpening(hNoAct, { ceHigh: 149.50, peHigh: 165.00 });
+    const ceTok = hNoAct.store.getDaily().selection.ce.instrumentToken;
+    hNoAct.mockBroker.setMockLtp(ceTok, 150.00);
+    hNoAct.clock.setTime('09:20:00');
+    await hNoAct.engine.handleLiveTick({ optionType: 'CE', ltp: 150.00, timestampMs: hNoAct.clock.now() });
+
+    hNoAct.mockBreeze.emitTick('CE', 151.90);
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(hNoAct.store.getDaily().trade.trailing.activated, false);
+    assert.equal(hNoAct.store.getDaily().trade.stopLoss, 145.00);
+
+    hNoAct.mockBreeze.emitTick('CE', 145.00);
+    await new Promise((r) => setTimeout(r, 25));
+    const closed = hNoAct.store.getDaily();
+    assert.equal(closed.state, 'TRADE_COMPLETED');
+    assert.equal(closed.trade.exitFillPrice, 145.00);
+  } finally {
+    hNoAct.bracketEngine.stopLoop();
+    hNoAct.mockBreeze.disconnect();
+  }
+});
+
+test('25. Automated Strategy Trailing SL: restart recovery preserves trailed SL & StrategyStore migrates legacy null stepPoints', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'strikeflow-tsl-'));
+  const storePath = path.join(tmpDir, 'strategy-state.json');
+
+  try {
+    // Write legacy config with stepPoints: null
+    fs.writeFileSync(storePath, JSON.stringify({
+      config: {
+        automationEnabled: true,
+        paperMode: true,
+        targetPoints: null,
+        stopLossPoints: 5,
+        trailingStopLoss: { enabled: false, stepPoints: null },
+      },
+    }), 'utf8');
+
+    const migratedStore = new StrategyStore({ filePath: storePath });
+    assert.deepEqual(migratedStore.getConfig().trailingStopLoss, {
+      enabled: false,
+      activationPoints: 2,
+      stepPoints: 1,
+      trailByPoints: 0.25,
+    });
+
+    const h1 = buildTestHarness({ storePath });
+    h1.store.updateConfig({
+      targetPoints: null,
+      stopLossPoints: 5,
+      trailingStopLoss: { enabled: true, activationPoints: 2, stepPoints: 1, trailByPoints: 0.25 },
+    });
+    await advanceThroughOpening(h1, { ceHigh: 149.50, peHigh: 165.00 });
+    const ceTok = h1.store.getDaily().selection.ce.instrumentToken;
+    h1.mockBroker.setMockLtp(ceTok, 150.00);
+    h1.clock.setTime('09:20:00');
+    await h1.engine.handleLiveTick({ optionType: 'CE', ltp: 150.00, timestampMs: h1.clock.now() });
+
+    // Advance to 155 -> SL trails to 145.75
+    h1.mockBroker.setMockLtp(ceTok, 155.00);
+    await h1.bracketEngine.pollOnce({ skipTick: true });
+    assert.equal(h1.store.getDaily().trade.stopLoss, 145.75);
+    const entryOrder = h1.mockBroker.getOrders().executed.find((o) => o.type === 'BUY');
+    const slOrder = h1.mockBroker.getOrders().open.find((o) => o.executionType === 'SL');
+    h1.bracketEngine.stopLoop();
+    h1.mockBreeze.disconnect();
+
+    // Restart into h2, preserving persisted broker orders without ID collision
+    const h2 = buildTestHarness({ storePath, timeStr: '09:30:00' });
+    h2.mockBroker.setMockLtp(ceTok, 155.00);
+    h2.mockBroker.orders.push({ ...entryOrder, _limitPrice: 0, _triggerPrice: 0 });
+    if (slOrder) {
+      h2.mockBroker.orders.push({ ...slOrder, _limitPrice: 0, _triggerPrice: slOrder.triggerPrice });
+    }
+    h2.mockBroker.nextOrderId = Math.max(entryOrder.id, slOrder?.id || 0) + 10;
+    await h2.engine.resumeAfterRestart();
+
+    const recovered = h2.store.getDaily();
+    assert.equal(recovered.state, 'POSITION_OPEN');
+    assert.equal(recovered.trade.initialStopLoss, 145.00);
+    assert.equal(recovered.trade.stopLoss, 145.75);
+    assert.equal(recovered.trade.trailing.activated, true);
+    assert.equal(recovered.trade.trailing.stepsApplied, 3);
+    assert.equal(recovered.trade.slOrderId, slOrder.id);
+    assert.equal(h2.mockBroker.getOrders().open.length, 1); // No duplicate SL order placed!
+
+    // Hit trailed SL 145.70 -> exits cleanly at trailed level
+    h2.mockBroker.setMockLtp(ceTok, 145.70);
+    await h2.bracketEngine.pollOnce({ skipTick: true });
+    assert.equal(h2.store.getDaily().state, 'TRADE_COMPLETED');
+    assert.equal(h2.store.getDaily().trade.exitFillPrice, 145.70);
+
+    h2.bracketEngine.stopLoop();
+    h2.mockBreeze.disconnect();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('26. HTTP /api/strategy/config configures and validates trailingStopLoss & optional targetPoints', async () => {
+  const clock = makeClock('09:00:00', TEST_DATE);
+  const { server, bracketEngine, mockBreeze } = createStrikeFlowServer({
+    initialMode: 'MOCK',
+    strategyStorePath: null,
+    enableScheduler: false,
+    nowProvider: clock.now,
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    const okRes = await fetch(`${baseUrl}/api/strategy/config`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        targetPoints: null,
+        stopLossPoints: 5,
+        trailingStopLoss: { enabled: true, activationPoints: 2, stepPoints: 1, trailByPoints: 0.25 },
+      }),
+    });
+    assert.equal(okRes.status, 200);
+    const okJson = await okRes.json();
+    assert.equal(okJson.config.targetPoints, null);
+    assert.equal(okJson.config.stopLossPoints, 5);
+    assert.deepEqual(okJson.config.trailingStopLoss, {
+      enabled: true,
+      activationPoints: 2,
+      stepPoints: 1,
+      trailByPoints: 0.25,
+    });
+
+    const badStep = await fetch(`${baseUrl}/api/strategy/config`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        trailingStopLoss: { enabled: true, stepPoints: 0 },
+      }),
+    });
+    assert.equal(badStep.status, 400);
+
+    const badTgt = await fetch(`${baseUrl}/api/strategy/config`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetPoints: -2 }),
+    });
+    assert.equal(badTgt.status, 400);
   } finally {
     bracketEngine.stopLoop();
     mockBreeze.disconnect();

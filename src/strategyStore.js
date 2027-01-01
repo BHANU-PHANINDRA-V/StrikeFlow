@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { DEFAULT_TRAILING_CONFIG } from './bracketEngine.js';
 
 export const DEFAULT_CONFIG = {
   automationEnabled: process.env.AUTO_ENABLE_STRATEGY !== 'false',
@@ -13,12 +14,29 @@ export const DEFAULT_CONFIG = {
   peOffset: 200,
   entryCutoffIst: '15:00:00',
   maxLtpAgeMs: 15000,
-  trailingStopLoss: {
-    enabled: false,
-    stepPoints: null,
-  },
+  trailingStopLoss: { ...DEFAULT_TRAILING_CONFIG },
   holidays: [],
 };
+
+function mergeTrailingConfig(base, raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const pickPositive = (val, fallback) => {
+    if (val === undefined || val === null || val === '') return fallback;
+    const n = Number(val);
+    return Number.isFinite(n) && n > 0 ? n : fallback;
+  };
+  const pickNonNegative = (val, fallback) => {
+    if (val === undefined || val === null || val === '') return fallback;
+    const n = Number(val);
+    return Number.isFinite(n) && n >= 0 ? n : fallback;
+  };
+  return {
+    enabled: src.enabled !== undefined ? Boolean(src.enabled) : Boolean(base.enabled),
+    activationPoints: pickNonNegative(src.activationPoints, base.activationPoints),
+    stepPoints: pickPositive(src.stepPoints, base.stepPoints),
+    trailByPoints: pickPositive(src.trailByPoints, base.trailByPoints),
+  };
+}
 
 export function createEmptyDailyState(tradingDate = null) {
   return {
@@ -57,7 +75,9 @@ export function createEmptyDailyState(tradingDate = null) {
       qty: null,
       lotSize: null,
       target: null,
+      initialStopLoss: null,
       stopLoss: null,
+      trailing: null,
       slOrderId: null,
       targetOrderId: null,
       exitOrderId: null,
@@ -107,10 +127,7 @@ export class StrategyStore {
           ...DEFAULT_CONFIG,
           ...parsed.config,
           paperMode: true,
-          trailingStopLoss: {
-            ...DEFAULT_CONFIG.trailingStopLoss,
-            ...(parsed.config.trailingStopLoss || {}),
-          },
+          trailingStopLoss: mergeTrailingConfig(DEFAULT_CONFIG.trailingStopLoss, parsed.config.trailingStopLoss),
         };
       }
       if (parsed.daily) {
@@ -155,10 +172,7 @@ export class StrategyStore {
       ...this.data.config,
       ...patch,
       paperMode: true,
-      trailingStopLoss: {
-        ...this.data.config.trailingStopLoss,
-        ...(patch.trailingStopLoss || {}),
-      },
+      trailingStopLoss: mergeTrailingConfig(this.data.config.trailingStopLoss, patch?.trailingStopLoss),
     };
     if (Array.isArray(patch.holidays)) {
       next.holidays = patch.holidays.map((h) => String(h).trim()).filter(Boolean);

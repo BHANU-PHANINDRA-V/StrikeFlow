@@ -569,22 +569,64 @@ export function createStrikeFlowServer(options = {}) {
         const patch = {};
         if (typeof body.automationEnabled === 'boolean') patch.automationEnabled = body.automationEnabled;
         if (body.lots !== undefined) patch.lots = Math.max(1, Math.floor(Number(body.lots) || 1));
-        if (body.targetPoints !== undefined && Number(body.targetPoints) > 0) patch.targetPoints = Number(body.targetPoints);
-        if (body.stopLossPoints !== undefined && Number(body.stopLossPoints) > 0) patch.stopLossPoints = Number(body.stopLossPoints);
+        if (body.targetPoints !== undefined) {
+          if (body.targetPoints === null || body.targetPoints === '') {
+            patch.targetPoints = null;
+          } else {
+            const tp = Number(body.targetPoints);
+            if (!Number.isFinite(tp) || tp <= 0) {
+              return sendJson(res, 400, { error: 'targetPoints must be greater than 0, or null to disable Target.' });
+            }
+            patch.targetPoints = tp;
+          }
+        }
+        if (body.stopLossPoints !== undefined) {
+          const slp = Number(body.stopLossPoints);
+          if (!Number.isFinite(slp) || slp <= 0) {
+            return sendJson(res, 400, { error: 'stopLossPoints must be greater than 0.' });
+          }
+          patch.stopLossPoints = slp;
+        }
         if (body.triggerBuffer !== undefined && Number(body.triggerBuffer) >= 0) patch.triggerBuffer = Number(body.triggerBuffer);
         if (typeof body.entryCutoffIst === 'string' && /^\d{2}:\d{2}(:\d{2})?$/.test(body.entryCutoffIst)) {
           patch.entryCutoffIst = body.entryCutoffIst.length === 5 ? `${body.entryCutoffIst}:00` : body.entryCutoffIst;
         }
         if (Array.isArray(body.holidays)) patch.holidays = body.holidays;
         if (body.trailingStopLoss && typeof body.trailingStopLoss === 'object') {
-          patch.trailingStopLoss = {
-            enabled: Boolean(body.trailingStopLoss.enabled),
-            stepPoints: body.trailingStopLoss.stepPoints ? Number(body.trailingStopLoss.stepPoints) : null,
-          };
+          const t = body.trailingStopLoss;
+          const tPatch = {};
+          if (t.enabled !== undefined) tPatch.enabled = Boolean(t.enabled);
+          if (t.activationPoints !== undefined && t.activationPoints !== null && t.activationPoints !== '') {
+            const ap = Number(t.activationPoints);
+            if (!Number.isFinite(ap) || ap < 0) {
+              return sendJson(res, 400, { error: 'trailingStopLoss.activationPoints must be 0 or greater.' });
+            }
+            tPatch.activationPoints = ap;
+          }
+          if (t.stepPoints !== undefined && t.stepPoints !== null && t.stepPoints !== '') {
+            const sp = Number(t.stepPoints);
+            if (!Number.isFinite(sp) || sp <= 0) {
+              return sendJson(res, 400, { error: 'trailingStopLoss.stepPoints (X) must be greater than 0.' });
+            }
+            tPatch.stepPoints = sp;
+          }
+          if (t.trailByPoints !== undefined && t.trailByPoints !== null && t.trailByPoints !== '') {
+            const tb = Number(t.trailByPoints);
+            if (!Number.isFinite(tb) || tb <= 0) {
+              return sendJson(res, 400, { error: 'trailingStopLoss.trailByPoints (Y) must be greater than 0.' });
+            }
+            tPatch.trailByPoints = tb;
+          }
+          patch.trailingStopLoss = tPatch;
         }
 
         const updated = strategyStore.updateConfig(patch);
-        strategyEngine.log('STRATEGY', `Automation config updated (enabled=${updated.automationEnabled}, lots=${updated.lots}, target=+${updated.targetPoints}, SL=-${updated.stopLossPoints}).`);
+        const tgtStr = updated.targetPoints != null ? `+${updated.targetPoints}` : 'None';
+        const tsl = updated.trailingStopLoss;
+        const tslStr = tsl?.enabled
+          ? `ON(+${tsl.trailByPoints}/+${tsl.stepPoints} from +${tsl.activationPoints})`
+          : 'OFF';
+        strategyEngine.log('STRATEGY', `Automation config updated (enabled=${updated.automationEnabled}, lots=${updated.lots}, target=${tgtStr}, SL=-${updated.stopLossPoints}, TSL=${tslStr}).`);
         if (updated.automationEnabled) {
           await marketScheduler.tick();
         }

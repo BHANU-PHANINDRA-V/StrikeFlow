@@ -405,6 +405,29 @@ export class StrategyEngine {
   }
 
   /**
+   * Streams real-time Breeze WS ticks for the single active position contract into BracketEngine
+   * for sub-second Trailing Stop-Loss & exit reaction.
+   */
+  async _startPositionTickStream(contract) {
+    if (!contract?.breeze || !contract?.instrumentToken) return;
+    const breeze = this.breezeProvider();
+    if (!breeze?.getStatus?.().connected) return;
+    try {
+      await breeze.subscribeOptionTicks([contract.breeze], (tick) => {
+        if (!tick || !Number.isFinite(Number(tick.ltp))) return;
+        if (tick.optionType && tick.optionType !== contract.optionType) return;
+        const cur = this.store.getDaily();
+        if (cur.state !== 'POSITION_OPEN') return;
+        this.tradeManager.bracketEngine.processLtpTick(contract.instrumentToken, tick.ltp).catch((err) => {
+          this.log('ERROR', `Position tick handler error: ${err.message}`);
+        });
+      }, { pollFallbackMs: 0 });
+    } catch (err) {
+      this.log('STRATEGY', `Position WS tick stream unavailable (${err.message}); using fast MegaBull polling.`);
+    }
+  }
+
+  /**
    * Re-subscribes live monitoring after a server restart while in MONITORING_CE_PE.
    */
   async resumeAfterRestart() {
@@ -414,7 +437,11 @@ export class StrategyEngine {
       await this._startLiveMonitoring();
     } else if (daily.state === 'ENTRY_PENDING' || daily.state === 'POSITION_OPEN' || daily.state === 'EXIT_PENDING') {
       this.log('STRATEGY', `Recovering active trade (${daily.state}) after server restart.`);
-      await this.tradeManager.recoverFromPersistedTrade(daily);
+      const bracket = await this.tradeManager.recoverFromPersistedTrade(daily);
+      if (bracket && this.store.getDaily().state === 'POSITION_OPEN') {
+        const contract = daily.triggeredSide === 'CE' ? daily.selection?.ce : daily.selection?.pe;
+        await this._startPositionTickStream(contract);
+      }
     }
   }
 
@@ -529,6 +556,7 @@ export class StrategyEngine {
         lots: cfg.lots,
         targetPoints: cfg.targetPoints,
         stopLossPoints: cfg.stopLossPoints,
+        trailingStopLoss: cfg.trailingStopLoss,
         paperMode: cfg.paperMode,
       });
 
@@ -564,7 +592,9 @@ export class StrategyEngine {
           lotSize: execRes.lotSize,
           actualEntryPrice: execRes.actualEntryPrice ?? null,
           target: execRes.target ?? null,
+          initialStopLoss: execRes.initialStopLoss ?? null,
           stopLoss: execRes.stopLoss ?? null,
+          trailing: execRes.trailing ?? null,
           slOrderId: execRes.slOrderId ?? null,
           targetOrderId: execRes.targetOrderId ?? null,
           exitOrderId: execRes.exitOrderId ?? null,
@@ -574,7 +604,9 @@ export class StrategyEngine {
       });
 
       if (execRes.status === 'ACTIVE_PROTECTED') {
-        this.transition('POSITION_OPEN', `Entry filled @ ₹${execRes.actualEntryPrice}; Target=₹${execRes.target}, SL=₹${execRes.stopLoss}`);
+        const tgtStr = execRes.target != null ? `₹${execRes.target}` : 'None';
+        this.transition('POSITION_OPEN', `Entry filled @ ₹${execRes.actualEntryPrice}; Target=${tgtStr}, SL=₹${execRes.stopLoss}`);
+        await this._startPositionTickStream(contract);
       } else if (execRes.status === 'CLOSED_TARGET') {
         this.transition('POSITION_OPEN', `Entry filled @ ₹${execRes.actualEntryPrice}`);
         this.transition('TARGET_HIT', `Target hit @ ₹${execRes.exitFillPrice}`);
@@ -613,8 +645,10 @@ export class StrategyEngine {
       entryOrderStatus: tradeUpdate.entryOrderStatus ?? daily.trade.entryOrderStatus,
       actualEntryPrice: tradeUpdate.actualEntryPrice ?? daily.trade.actualEntryPrice,
       qty: tradeUpdate.qty ?? daily.trade.qty,
-      target: tradeUpdate.target ?? daily.trade.target,
+      target: tradeUpdate.target !== undefined ? tradeUpdate.target : daily.trade.target,
+      initialStopLoss: tradeUpdate.initialStopLoss ?? daily.trade.initialStopLoss,
       stopLoss: tradeUpdate.stopLoss ?? daily.trade.stopLoss,
+      trailing: tradeUpdate.trailing !== undefined ? tradeUpdate.trailing : daily.trade.trailing,
       slOrderId: tradeUpdate.slOrderId ?? daily.trade.slOrderId,
       targetOrderId: tradeUpdate.targetOrderId ?? daily.trade.targetOrderId,
       exitOrderId: tradeUpdate.exitOrderId ?? daily.trade.exitOrderId,
@@ -628,25 +662,32 @@ export class StrategyEngine {
     const bStatus = tradeUpdate.bracketStatus;
     if (bStatus === 'ACTIVE_PROTECTED' && daily.state === 'ENTRY_PENDING') {
       this.transition('POSITION_OPEN', `Entry filled @ ₹${mergedTrade.actualEntryPrice}`);
+      const contract = daily.triggeredSide === 'CE' ? daily.selection?.ce : daily.selection?.pe;
+      this._startPositionTickStream(contract).catch(() => {});
     } else if (bStatus === 'EXITING' && daily.state === 'POSITION_OPEN') {
       this.transition('EXIT_PENDING', 'Exit order triggered');
     } else if (bStatus === 'CLOSED_TARGET') {
+      this.breezeProvider().unsubscribeAll().catch(() => {});
       if (daily.state === 'ENTRY_PENDING') this.transition('POSITION_OPEN', 'Entry filled');
       if (this.store.getDaily().state === 'POSITION_OPEN' || this.store.getDaily().state === 'EXIT_PENDING') {
         this.transition('TARGET_HIT', `Target ₹${mergedTrade.target} hit @ ₹${mergedTrade.exitFillPrice}`);
         this.transition('TRADE_COMPLETED', `Trade completed (Target hit, P&L ₹${mergedTrade.realizedPnl})`);
       }
     } else if (bStatus === 'CLOSED_SL') {
+      this.breezeProvider().unsubscribeAll().catch(() => {});
       if (daily.state === 'ENTRY_PENDING') this.transition('POSITION_OPEN', 'Entry filled');
       if (this.store.getDaily().state === 'POSITION_OPEN' || this.store.getDaily().state === 'EXIT_PENDING') {
-        this.transition('STOPLOSS_HIT', `Stop-Loss ₹${mergedTrade.stopLoss} hit @ ₹${mergedTrade.exitFillPrice}`);
+        const slLabel = mergedTrade.trailing?.activated ? 'Trailing Stop-Loss' : 'Stop-Loss';
+        this.transition('STOPLOSS_HIT', `${slLabel} ₹${mergedTrade.stopLoss} hit @ ₹${mergedTrade.exitFillPrice}`);
         this.transition('TRADE_COMPLETED', `Trade completed (SL hit, P&L ₹${mergedTrade.realizedPnl})`);
       }
     } else if (bStatus === 'CLOSED_MANUAL' || bStatus === 'CANCELLED') {
+      this.breezeProvider().unsubscribeAll().catch(() => {});
       if (this.store.getDaily().state !== 'TRADE_COMPLETED') {
         this.transition('TRADE_COMPLETED', `Trade closed (${bStatus})`);
       }
     } else if (bStatus === 'ERROR') {
+      this.breezeProvider().unsubscribeAll().catch(() => {});
       if (!TERMINAL_STATES.has(this.store.getDaily().state)) {
         this.transition('ERROR', 'Bracket engine reported ERROR');
       }

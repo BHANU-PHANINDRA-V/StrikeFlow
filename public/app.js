@@ -12,6 +12,7 @@ const appState = {
   logs: [],
   strategy: null,
   strategyLogs: [],
+  stratCfgDirty: false,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -299,6 +300,44 @@ async function fetchSelectedLtp(prefillPrices = false) {
 }
 
 // --- Risk / Reward & Form Controls ---
+function updateManualTrailingPreview(entry, sl) {
+  const strat = $('inputStrategy').value;
+  const isEntryOnly = strat === 'ENTRY_ONLY';
+  const chk = $('chkManualTrailing');
+  if (isEntryOnly && chk.checked) {
+    chk.checked = false;
+  }
+  chk.disabled = isEntryOnly;
+  $('manualTrailingBox').classList.toggle('hidden', isEntryOnly);
+
+  const enabled = chk.checked && !isEntryOnly;
+  $('manualTrailingFields').classList.toggle('hidden', !enabled);
+  $('manualTslBadge').textContent = enabled ? 'ARMED' : 'OFF';
+  $('manualTslBadge').className = `badge ${enabled ? 'badge-ce' : ''}`;
+
+  const previewEl = $('manualTslPreview');
+  if (!enabled) {
+    previewEl.classList.add('hidden');
+    return;
+  }
+
+  const actPts = Number($('inputTrailActivation').value || 0);
+  const stepX = Number($('inputTrailStep').value || 1);
+  const trailY = Number($('inputTrailBy').value || 0.25);
+  const isBuy = appState.side === 'BUY';
+
+  if (entry > 0) {
+    const actPrice = (isBuy ? entry + actPts : Math.max(0.05, entry - actPts)).toFixed(2);
+    const slTxt = sl > 0 ? `₹${sl.toFixed(2)}` : 'initial SL';
+    const dir = isBuy ? 'above' : 'below';
+    const moveDir = isBuy ? 'raises' : 'lowers';
+    previewEl.textContent = `If LTP stays ${isBuy ? 'below' : 'above'} ₹${actPrice}, ${slTxt} holds. From ₹${actPrice} ${dir}, every ${stepX} pt move ${moveDir} SL by ${trailY} pts.`;
+  } else {
+    previewEl.textContent = `Activates at entry ${isBuy ? '+' : '-'}${actPts} pts; every ${stepX} pt move trails SL by ${trailY} pts.`;
+  }
+  previewEl.classList.remove('hidden');
+}
+
 function updateRiskReward() {
   const qty = Number($('inputQty').value || 0);
   const entry = appState.entryOrderType === 'LIMIT'
@@ -306,6 +345,7 @@ function updateRiskReward() {
     : Number(appState.selectedOption?.ltp || $('inputEntryPrice').value || 0);
   const sl = Number($('inputStopLoss').value || 0);
   const tgt = Number($('inputTarget').value || 0);
+  const tslEnabled = $('chkManualTrailing').checked && $('inputStrategy').value !== 'ENTRY_ONLY';
 
   $('rrCapital').textContent = entry > 0 && qty > 0 ? fmtInr(entry * qty) : '₹0';
 
@@ -321,15 +361,25 @@ function updateRiskReward() {
   }
 
   $('rrRisk').textContent = risk > 0 ? fmtInr(risk) : '₹0';
-  $('rrReward').textContent = reward > 0 ? fmtInr(reward) : '₹0';
-  $('rrRatio').textContent = risk > 0 && reward > 0 ? `1 : ${(reward / risk).toFixed(2)}` : '--';
+  $('rrReward').textContent = reward > 0 ? fmtInr(reward) : (tslEnabled && tgt <= 0 ? 'Trailing (Open)' : '₹0');
+  $('rrRatio').textContent = risk > 0 && reward > 0
+    ? `1 : ${(reward / risk).toFixed(2)}`
+    : (tslEnabled && tgt <= 0 ? 'Trailing' : '--');
+
+  updateManualTrailingPreview(entry, sl);
 
   const execBtn = $('btnExecute');
   execBtn.classList.toggle('sell-mode', appState.side === 'SELL');
   const strat = $('inputStrategy').value;
-  execBtn.textContent = strat === 'ENTRY_ONLY'
-    ? `Place Single ${appState.side} Order`
-    : `Execute ${appState.side} Entry + SL + Target`;
+  if (strat === 'ENTRY_ONLY') {
+    execBtn.textContent = `Place Single ${appState.side} Order`;
+  } else if (tslEnabled && tgt <= 0) {
+    execBtn.textContent = `Execute ${appState.side} Entry + Trailing SL`;
+  } else if (tslEnabled) {
+    execBtn.textContent = `Execute ${appState.side} Entry + Trailing SL + Target`;
+  } else {
+    execBtn.textContent = `Execute ${appState.side} Entry + SL + Target`;
+  }
 }
 
 function showFormError(msg) {
@@ -350,6 +400,9 @@ async function submitBracketOrder(e) {
   $('formError').classList.add('hidden');
   $('formSuccess').classList.add('hidden');
 
+  const strategy = $('inputStrategy').value;
+  const tslEnabled = $('chkManualTrailing').checked && strategy !== 'ENTRY_ONLY';
+
   const payload = {
     instrumentToken: appState.selectedOption.instrumentToken,
     tradingSymbol: appState.selectedOption.tradingSymbol,
@@ -361,7 +414,13 @@ async function submitBracketOrder(e) {
     entryPrice: appState.entryOrderType === 'LIMIT' ? Number($('inputEntryPrice').value) : undefined,
     stopLoss: $('inputStopLoss').value ? Number($('inputStopLoss').value) : undefined,
     target: $('inputTarget').value ? Number($('inputTarget').value) : undefined,
-    strategy: $('inputStrategy').value,
+    strategy,
+    trailingStopLoss: tslEnabled ? {
+      enabled: true,
+      activationPoints: Number($('inputTrailActivation').value),
+      stepPoints: Number($('inputTrailStep').value),
+      trailByPoints: Number($('inputTrailBy').value),
+    } : { enabled: false },
   };
 
   $('btnExecute').disabled = true;
@@ -413,6 +472,24 @@ function renderBrackets() {
     const isActive = b.status === 'ENTRY_PENDING' || b.status === 'ACTIVE_PROTECTED';
     const eventsHtml = (b.events || []).slice(-4).map((ev) => `<div>• ${ev.message}</div>`).join('');
 
+    const slText = b.stopLoss
+      ? (b.initialStopLoss && b.initialStopLoss !== b.stopLoss ? `₹${b.stopLoss} (init ₹${b.initialStopLoss})` : `₹${b.stopLoss}`)
+      : '--';
+    const tgtText = b.target ? `₹${b.target}` : (b.trailing?.enabled ? 'Open (TSL)' : '--');
+
+    let tslHtml = '';
+    if (b.trailing?.enabled) {
+      const tr = b.trailing;
+      if (tr.activated) {
+        const diff = b.initialStopLoss != null && b.stopLoss != null
+          ? Math.abs(b.stopLoss - b.initialStopLoss).toFixed(2)
+          : '0.00';
+        tslHtml = `<div class="tsl-pill-row is-active">TSL ACTIVE · Peak ₹${tr.peakPrice ?? '--'} · Steps: ${tr.stepsApplied ?? 0} · SL shifted ${b.side === 'BUY' ? '+' : '-'}₹${diff}</div>`;
+      } else {
+        tslHtml = `<div class="tsl-pill-row">TSL ARMED · Activates @ ${tr.activationPrice ? '₹' + tr.activationPrice : `Entry ${b.side === 'BUY' ? '+' : '-'}${tr.activationPoints}`} (+${tr.trailByPoints} per +${tr.stepPoints})</div>`;
+      }
+    }
+
     card.innerHTML = `
       <div class="card-top">
         <div>
@@ -423,10 +500,11 @@ function renderBrackets() {
       </div>
       <div class="levels-grid">
         <div><span>Entry (${b.entryOrderType})</span>${refEntry ? '₹' + refEntry : 'MKT'}</div>
-        <div><span>Stop-Loss</span>${b.stopLoss ? '₹' + b.stopLoss : '--'}</div>
-        <div><span>Target</span>${b.target ? '₹' + b.target : '--'}</div>
+        <div><span>Stop-Loss</span>${slText}</div>
+        <div><span>Target</span>${tgtText}</div>
         <div><span>LTP / P&amp;L</span><span class="${livePnlClass}">${b.lastLtp ? '₹' + b.lastLtp : '--'} · ${livePnlText}</span></div>
       </div>
+      ${tslHtml}
       ${isActive ? `
         <div class="card-actions">
           ${b.status === 'ACTIVE_PROTECTED' ? `<button class="btn btn-xs btn-primary" data-sqoff="${b.id}">Square Off MKT</button>` : ''}
@@ -643,9 +721,15 @@ function wireEvents() {
     updateRiskReward();
   });
 
-  ['inputQty', 'inputEntryPrice', 'inputStopLoss', 'inputTarget', 'inputStrategy'].forEach((id) => {
+  ['inputQty', 'inputEntryPrice', 'inputStopLoss', 'inputTarget', 'inputStrategy', 'inputTrailActivation', 'inputTrailStep', 'inputTrailBy'].forEach((id) => {
     $(id).addEventListener('input', updateRiskReward);
     $(id).addEventListener('change', updateRiskReward);
+  });
+
+  $('chkManualTrailing').addEventListener('change', updateRiskReward);
+  $('btnClearTarget').addEventListener('click', () => {
+    $('inputTarget').value = '';
+    updateRiskReward();
   });
 
   $('btnUseLtpEntry').addEventListener('click', () => {
@@ -787,6 +871,29 @@ function wireEvents() {
   });
 
   // Automated Strategy controls
+  [
+    'stratLotsInput',
+    'stratCutoffInput',
+    'stratSlInput',
+    'stratTargetInput',
+    'chkStratTargetEnabled',
+    'chkStratTrailing',
+    'stratTrailActivation',
+    'stratTrailStep',
+    'stratTrailBy',
+  ].forEach((id) => {
+    $(id).addEventListener('input', () => { appState.stratCfgDirty = true; });
+    $(id).addEventListener('change', () => {
+      appState.stratCfgDirty = true;
+      if (id === 'chkStratTargetEnabled') {
+        $('stratTargetInput').disabled = !$('chkStratTargetEnabled').checked;
+      }
+      if (id === 'chkStratTrailing') {
+        $('stratTslFields').classList.toggle('hidden', !$('chkStratTrailing').checked);
+      }
+    });
+  });
+
   $('chkAutoEnabled').addEventListener('change', async (e) => {
     try {
       const data = await api('/api/strategy/config', {
@@ -802,18 +909,37 @@ function wireEvents() {
   });
 
   $('btnSaveStratCfg').addEventListener('click', async () => {
+    const msgEl = $('stratCfgMsg');
+    msgEl.classList.add('hidden');
+    const targetEnabled = $('chkStratTargetEnabled').checked;
+    const tslEnabled = $('chkStratTrailing').checked;
     try {
       const data = await api('/api/strategy/config', {
         method: 'POST',
         body: JSON.stringify({
           lots: Number($('stratLotsInput').value || 1),
           entryCutoffIst: $('stratCutoffInput').value.trim(),
+          stopLossPoints: Number($('stratSlInput').value || 5),
+          targetPoints: targetEnabled ? Number($('stratTargetInput').value || 10) : null,
+          trailingStopLoss: {
+            enabled: tslEnabled,
+            activationPoints: Number($('stratTrailActivation').value),
+            stepPoints: Number($('stratTrailStep').value),
+            trailByPoints: Number($('stratTrailBy').value),
+          },
         }),
       });
+      appState.stratCfgDirty = false;
       appState.strategy = data;
       renderStrategy();
+      msgEl.textContent = 'Saved strategy config.';
+      msgEl.className = 'text-ok';
+      msgEl.classList.remove('hidden');
+      setTimeout(() => msgEl.classList.add('hidden'), 2500);
     } catch (err) {
-      showFormError(err.message);
+      msgEl.textContent = err.message;
+      msgEl.className = 'text-danger';
+      msgEl.classList.remove('hidden');
     }
   });
 
@@ -926,8 +1052,21 @@ function renderStrategy() {
   $('stratStatePill').className = `status-pill st-${daily.state}`;
   $('chkAutoEnabled').checked = Boolean(config.automationEnabled);
   $('stratNextEvent').textContent = nextScheduledEvent || '--';
-  if (document.activeElement !== $('stratLotsInput')) $('stratLotsInput').value = config.lots ?? 1;
-  if (document.activeElement !== $('stratCutoffInput')) $('stratCutoffInput').value = config.entryCutoffIst || '15:00:00';
+  if (!appState.stratCfgDirty) {
+    $('stratLotsInput').value = config.lots ?? 1;
+    $('stratCutoffInput').value = config.entryCutoffIst || '15:00:00';
+    $('stratSlInput').value = config.stopLossPoints ?? 5;
+    const hasTgt = config.targetPoints !== null && config.targetPoints !== undefined;
+    $('chkStratTargetEnabled').checked = hasTgt;
+    $('stratTargetInput').disabled = !hasTgt;
+    if (hasTgt) $('stratTargetInput').value = config.targetPoints;
+    const tslCfg = config.trailingStopLoss || {};
+    $('chkStratTrailing').checked = Boolean(tslCfg.enabled);
+    $('stratTslFields').classList.toggle('hidden', !tslCfg.enabled);
+    $('stratTrailActivation').value = tslCfg.activationPoints ?? 2;
+    $('stratTrailStep').value = tslCfg.stepPoints ?? 1;
+    $('stratTrailBy').value = tslCfg.trailByPoints ?? 0.25;
+  }
 
   $('breezeModeSelect').value = breezeMode || 'MOCK';
   $('breezeCredsRow').classList.toggle('hidden', (breezeMode || 'MOCK') !== 'LIVE');
@@ -966,7 +1105,36 @@ function renderStrategy() {
   $('stratEntryId').textContent = t.entryOrderId ? `#${t.entryOrderId}` : '--';
   $('stratActualEntry').textContent = t.actualEntryPrice ? fmtInr(t.actualEntryPrice) : '--';
   $('stratTradeQty').textContent = t.qty ?? '--';
-  $('stratTgtSl').textContent = t.target && t.stopLoss ? `₹${t.target} / ₹${t.stopLoss}` : '-- / --';
+  const tgtCfgLabel = config.targetPoints != null ? `+${config.targetPoints}` : 'Off';
+  $('stratTgtSlLabel').textContent = `Target (${tgtCfgLabel}) / SL (-${config.stopLossPoints ?? 5})`;
+  const tgtDisp = t.target ? `₹${t.target}` : (config.targetPoints == null && t.entryOrderId ? 'Open' : '--');
+  const slDisp = t.stopLoss
+    ? (t.initialStopLoss && t.initialStopLoss !== t.stopLoss ? `₹${t.stopLoss} (init ₹${t.initialStopLoss})` : `₹${t.stopLoss}`)
+    : '--';
+  $('stratTgtSl').textContent = `${tgtDisp} / ${slDisp}`;
+
+  const tslEl = $('stratTslStatus');
+  if (t.trailing?.enabled) {
+    const tr = t.trailing;
+    if (tr.activated) {
+      const shifted = t.initialStopLoss != null && t.stopLoss != null
+        ? (t.stopLoss - t.initialStopLoss).toFixed(2)
+        : '0.00';
+      tslEl.textContent = `ACTIVE · Peak ₹${tr.peakPrice ?? '--'} · Steps: ${tr.stepsApplied ?? 0} (+₹${shifted})`;
+      tslEl.className = 'text-ok';
+    } else {
+      tslEl.textContent = `ARMED · Wait ≥ ₹${tr.activationPrice ?? '--'} (+${tr.trailByPoints} per +${tr.stepPoints})`;
+      tslEl.className = 'text-warn';
+    }
+  } else if (config.trailingStopLoss?.enabled) {
+    const cTsl = config.trailingStopLoss;
+    tslEl.textContent = `ENABLED (+${cTsl.trailByPoints} per +${cTsl.stepPoints} from Entry +${cTsl.activationPoints})`;
+    tslEl.className = 'text-ok';
+  } else {
+    tslEl.textContent = 'OFF';
+    tslEl.className = 'muted';
+  }
+
   $('stratExitStatus').textContent = t.exitStatus || '--';
   $('stratPnl').textContent = t.realizedPnl !== null && t.realizedPnl !== undefined ? fmtInr(t.realizedPnl) : '--';
   $('stratPnl').className = t.realizedPnl > 0 ? 'text-ok' : t.realizedPnl < 0 ? 'text-danger' : '';

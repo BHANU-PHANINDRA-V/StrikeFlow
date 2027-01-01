@@ -270,6 +270,25 @@ export class MockMegaBullBroker {
     return res;
   }
 
+  _validateOrderPriceRules(method, apiPath, orderParams, { type, orderType, price, triggerPrice, ltp }) {
+    if (orderType === 'LIMIT' && price <= 0) {
+      throw this._badRequest(method, apiPath, orderParams, 'Invalid price, Please enter LIMIT price greater than 0');
+    }
+    if (orderType === 'SL') {
+      if (triggerPrice <= 0) {
+        throw this._badRequest(method, apiPath, orderParams, 'Invalid trigger Price, Please enter trigger price greater than 0');
+      }
+      if (ltp !== undefined) {
+        if (type === 'BUY' && triggerPrice <= ltp) {
+          throw this._badRequest(method, apiPath, orderParams, 'Invalid trigger Price, Please enter trigger price greater than current price');
+        }
+        if (type === 'SELL' && triggerPrice >= ltp) {
+          throw this._badRequest(method, apiPath, orderParams, 'Invalid trigger Price, Please enter trigger price lesser than current price');
+        }
+      }
+    }
+  }
+
   placeOrder(orderParams) {
     const token = String(orderParams.instrumentToken);
     const info = this.prices.get(token);
@@ -296,20 +315,7 @@ export class MockMegaBullBroker {
     const price = Number(orderParams.price || 0);
     const triggerPrice = Number(orderParams.triggerPrice || 0);
 
-    if (orderType === 'LIMIT' && price <= 0) {
-      throw this._badRequest('POST', '/api/order/buysell', orderParams, 'Invalid price, Please enter LIMIT price greater than 0');
-    }
-    if (orderType === 'SL') {
-      if (triggerPrice <= 0) {
-        throw this._badRequest('POST', '/api/order/buysell', orderParams, 'Invalid trigger Price, Please enter trigger price greater than 0');
-      }
-      if (type === 'BUY' && triggerPrice <= ltp) {
-        throw this._badRequest('POST', '/api/order/buysell', orderParams, 'Invalid trigger Price, Please enter trigger price greater than current price');
-      }
-      if (type === 'SELL' && triggerPrice >= ltp) {
-        throw this._badRequest('POST', '/api/order/buysell', orderParams, 'Invalid trigger Price, Please enter trigger price lesser than current price');
-      }
-    }
+    this._validateOrderPriceRules('POST', '/api/order/buysell', orderParams, { type, orderType, price, triggerPrice, ltp });
 
     const now = new Date().toISOString();
     const order = {
@@ -354,11 +360,25 @@ export class MockMegaBullBroker {
     if (order.status !== 'PENDING') {
       throw this._badRequest('PUT', `/api/order/buysell/${orderId}`, orderParams, 'Sorry your order not in pending state!');
     }
-    order.qty = Number(orderParams.qty);
-    order.executionType = orderParams.orderType;
-    order.duration = orderParams.duration;
-    order._limitPrice = Number(orderParams.price || 0);
-    order._triggerPrice = Number(orderParams.triggerPrice || 0);
+
+    const ltp = this.prices.get(order.instrumentToken)?.ltp;
+    const orderType = orderParams.orderType || order.executionType;
+    const price = Number(orderParams.price ?? order._limitPrice ?? 0);
+    const triggerPrice = Number(orderParams.triggerPrice ?? order._triggerPrice ?? 0);
+
+    this._validateOrderPriceRules('PUT', `/api/order/buysell/${orderId}`, orderParams, {
+      type: order.type,
+      orderType,
+      price,
+      triggerPrice,
+      ltp,
+    });
+
+    order.qty = Number(orderParams.qty ?? order.qty);
+    order.executionType = orderType;
+    order.duration = orderParams.duration || order.duration;
+    order._limitPrice = price;
+    order._triggerPrice = triggerPrice;
     order.price = order.executionType === 'LIMIT' ? order._limitPrice : 0;
     order.modifiedTimestamp = new Date().toISOString();
 

@@ -39,6 +39,17 @@ export class TradeManager {
     this.inFlightKeys = new Set();
     this._watchedBracketId = null;
     this._lastForwardedStatus = null;
+    this._lastLoggedStatus = null;
+    this._lastLoggedActivated = false;
+    this._lastLoggedSl = null;
+  }
+
+  _setWatchedBracket(bracket) {
+    this._watchedBracketId = bracket.id;
+    this._lastForwardedStatus = null;
+    this._lastLoggedStatus = bracket.status;
+    this._lastLoggedActivated = Boolean(bracket.trailing?.activated);
+    this._lastLoggedSl = bracket.stopLoss ?? null;
   }
 
   _log(category, msg, data = null) {
@@ -50,30 +61,51 @@ export class TradeManager {
    */
   handleBracketUpdate(bracket) {
     if (!bracket || bracket.id !== this._watchedBracketId) return;
-    const statusKey = `${bracket.status}:${bracket.entryOrderId}:${bracket.entryFillPrice}:${bracket.slOrderId}:${bracket.targetOrderId}:${bracket.exitOrderId}:${bracket.exitFillPrice}`;
+    const t = bracket.trailing;
+    const statusKey = `${bracket.status}:${bracket.entryOrderId}:${bracket.entryFillPrice}:${bracket.slOrderId}:${bracket.targetOrderId}:${bracket.exitOrderId}:${bracket.exitFillPrice}:${bracket.stopLoss}:${t?.activated}:${t?.stepsApplied}:${t?.peakPrice}`;
     if (statusKey === this._lastForwardedStatus) return;
     this._lastForwardedStatus = statusKey;
 
     if (bracket.status === 'ACTIVE_PROTECTED') {
-      this._log('ORDER', `Entry order #${bracket.entryOrderId} filled at ₹${bracket.entryFillPrice}. Target=₹${bracket.target}, SL=₹${bracket.stopLoss} armed.`, {
-        bracketId: bracket.id,
-        slOrderId: bracket.slOrderId,
-        targetOrderId: bracket.targetOrderId,
-      });
-    } else if (bracket.status === 'CLOSED_TARGET') {
+      if (this._lastLoggedStatus !== 'ACTIVE_PROTECTED') {
+        const tgtLabel = bracket.target != null ? `₹${bracket.target}` : 'None (Trailing)';
+        this._log('ORDER', `Entry order #${bracket.entryOrderId} filled at ₹${bracket.entryFillPrice}. Target=${tgtLabel}, SL=₹${bracket.stopLoss} armed.`, {
+          bracketId: bracket.id,
+          slOrderId: bracket.slOrderId,
+          targetOrderId: bracket.targetOrderId,
+        });
+      }
+      if (!this._lastLoggedActivated && t?.activated) {
+        this._log('STRATEGY', `Trailing SL activated @ threshold ₹${t.activationPrice} (+₹${t.trailByPoints} per +₹${t.stepPoints}).`, {
+          bracketId: bracket.id,
+          activationPrice: t.activationPrice,
+        });
+        this._lastLoggedActivated = true;
+      }
+      if (this._lastLoggedSl !== null && bracket.stopLoss !== null && bracket.stopLoss !== this._lastLoggedSl) {
+        this._log('ORDER', `Trailing SL updated ₹${this._lastLoggedSl} -> ₹${bracket.stopLoss} (Peak ₹${t?.peakPrice ?? bracket.lastLtp}).`, {
+          bracketId: bracket.id,
+          stopLoss: bracket.stopLoss,
+          stepsApplied: t?.stepsApplied ?? 0,
+        });
+      }
+      this._lastLoggedSl = bracket.stopLoss ?? null;
+    } else if (bracket.status === 'CLOSED_TARGET' && this._lastLoggedStatus !== 'CLOSED_TARGET') {
       this._log('ORDER', `Target hit! Exit #${bracket.exitOrderId} @ ₹${bracket.exitFillPrice}. Realized P&L: ₹${bracket.realizedPnl}`, {
         bracketId: bracket.id,
         realizedPnl: bracket.realizedPnl,
       });
-    } else if (bracket.status === 'CLOSED_SL') {
-      this._log('ORDER', `Stop-Loss hit! Exit #${bracket.exitOrderId} @ ₹${bracket.exitFillPrice}. Realized P&L: ₹${bracket.realizedPnl}`, {
+    } else if (bracket.status === 'CLOSED_SL' && this._lastLoggedStatus !== 'CLOSED_SL') {
+      const label = t?.activated ? 'Trailing Stop-Loss' : 'Stop-Loss';
+      this._log('ORDER', `${label} hit! Exit #${bracket.exitOrderId} @ ₹${bracket.exitFillPrice}. Realized P&L: ₹${bracket.realizedPnl}`, {
         bracketId: bracket.id,
         realizedPnl: bracket.realizedPnl,
       });
-    } else if (bracket.status === 'ERROR') {
+    } else if (bracket.status === 'ERROR' && this._lastLoggedStatus !== 'ERROR') {
       const lastEv = bracket.events?.[bracket.events.length - 1]?.message || 'Bracket error';
       this._log('ERROR', `Trade execution error: ${lastEv}`, { bracketId: bracket.id });
     }
+    this._lastLoggedStatus = bracket.status;
 
     this.onTradeEvent({
       bracketId: bracket.id,
@@ -83,7 +115,9 @@ export class TradeManager {
       actualEntryPrice: bracket.entryFillPrice,
       qty: bracket.qty,
       target: bracket.target,
+      initialStopLoss: bracket.initialStopLoss,
       stopLoss: bracket.stopLoss,
+      trailing: bracket.trailing ? { ...bracket.trailing } : null,
       slOrderId: bracket.slOrderId,
       targetOrderId: bracket.targetOrderId,
       exitOrderId: bracket.exitOrderId,
@@ -104,6 +138,7 @@ export class TradeManager {
     lots = 1,
     targetPoints = 10,
     stopLossPoints = 5,
+    trailingStopLoss = null,
     paperMode = true,
   }) {
     if (!paperMode) {
@@ -148,7 +183,7 @@ export class TradeManager {
       if (existing) {
         this._log('ORDER', `Found existing MegaBull order #${existing.id} (${existing.status}); reconciling instead of placing duplicate.`);
         this.store.recordExecutedTradeKey(idempotencyKey);
-        return await this._attachOrder(existing, contract, qty, lotSize, triggerPrice, targetPoints, stopLossPoints, idempotencyKey);
+        return await this._attachOrder(existing, contract, qty, lotSize, triggerPrice, targetPoints, stopLossPoints, trailingStopLoss, idempotencyKey);
       }
 
       this._log('ORDER', `Submitting paper BUY MKT entry for ${contract.tradingSymbol} (qty=${qty}, trigger=₹${triggerPrice}).`);
@@ -170,13 +205,13 @@ export class TradeManager {
         if (reconciled) {
           this._log('ORDER', `Reconciliation found order #${reconciled.id} (${reconciled.status}) on MegaBull.`);
           this.store.recordExecutedTradeKey(idempotencyKey);
-          return await this._attachOrder(reconciled, contract, qty, lotSize, triggerPrice, targetPoints, stopLossPoints, idempotencyKey);
+          return await this._attachOrder(reconciled, contract, qty, lotSize, triggerPrice, targetPoints, stopLossPoints, trailingStopLoss, idempotencyKey);
         }
         throw placeErr;
       }
 
       this.store.recordExecutedTradeKey(idempotencyKey);
-      return await this._attachOrder(entryOrder, contract, qty, lotSize, triggerPrice, targetPoints, stopLossPoints, idempotencyKey);
+      return await this._attachOrder(entryOrder, contract, qty, lotSize, triggerPrice, targetPoints, stopLossPoints, trailingStopLoss, idempotencyKey);
     } finally {
       this.inFlightKeys.delete(idempotencyKey);
     }
@@ -198,7 +233,7 @@ export class TradeManager {
     }
   }
 
-  async _attachOrder(entryOrder, contract, qty, lotSize, triggerPrice, targetPoints, stopLossPoints, idempotencyKey) {
+  async _attachOrder(entryOrder, contract, qty, lotSize, triggerPrice, targetPoints, stopLossPoints, trailingStopLoss, idempotencyKey) {
     const status = String(entryOrder.status || '').toUpperCase();
 
     if (isRejectedStatus(status)) {
@@ -228,8 +263,9 @@ export class TradeManager {
         strategy: 'SAFE_OCO',
         slPoints: stopLossPoints,
         targetPoints,
+        trailingStopLoss,
       }, { ...entryOrder, status: 'PENDING' });
-      this._watchedBracketId = bracket.id;
+      this._setWatchedBracket(bracket);
       return {
         idempotencyKey,
         status: 'PARTIAL',
@@ -253,12 +289,17 @@ export class TradeManager {
       strategy: 'SAFE_OCO',
       slPoints: stopLossPoints,
       targetPoints,
+      trailingStopLoss,
     }, entryOrder);
 
-    this._watchedBracketId = bracket.id;
+    this._setWatchedBracket(bracket);
 
     if (bracket.status === 'ACTIVE_PROTECTED') {
-      this._log('ORDER', `Entry order #${entryOrder.id} COMPLETE @ ₹${bracket.entryFillPrice}. Target=₹${bracket.target}, SL=₹${bracket.stopLoss}`);
+      const tgtText = bracket.target != null ? `₹${bracket.target}` : 'None (Trailing)';
+      const tslText = bracket.trailing?.enabled
+        ? `, TSL (+${bracket.trailing.trailByPoints}/+${bracket.trailing.stepPoints} from +${bracket.trailing.activationPoints})`
+        : '';
+      this._log('ORDER', `Entry order #${entryOrder.id} COMPLETE @ ₹${bracket.entryFillPrice}. Target=${tgtText}, SL=₹${bracket.stopLoss}${tslText}`);
     } else if (bracket.status === 'CLOSED_TARGET' || bracket.status === 'CLOSED_SL') {
       this._log('ORDER', `Entry #${entryOrder.id} filled @ ₹${bracket.entryFillPrice} and exited immediately (${bracket.status}) @ ₹${bracket.exitFillPrice}.`);
     } else {
@@ -276,7 +317,9 @@ export class TradeManager {
       lotSize,
       triggerPrice,
       target: bracket.target,
+      initialStopLoss: bracket.initialStopLoss,
       stopLoss: bracket.stopLoss,
+      trailing: bracket.trailing ? { ...bracket.trailing } : null,
       slOrderId: bracket.slOrderId,
       targetOrderId: bracket.targetOrderId,
       exitOrderId: bracket.exitOrderId,
@@ -295,7 +338,7 @@ export class TradeManager {
     if (trade.bracketId) {
       const existingBracket = this.bracketEngine.get(trade.bracketId);
       if (existingBracket) {
-        this._watchedBracketId = existingBracket.id;
+        this._setWatchedBracket(existingBracket);
         return existingBracket;
       }
     }
@@ -309,6 +352,13 @@ export class TradeManager {
     const entryOrder = all.find((o) => String(o.id) === String(trade.entryOrderId));
     if (!entryOrder) return null;
 
+    const existingSlOrder = trade.slOrderId
+      ? all.find((o) => String(o.id) === String(trade.slOrderId) && !isRejectedStatus(o.status)) || null
+      : null;
+    const existingTgtOrder = trade.targetOrderId
+      ? all.find((o) => String(o.id) === String(trade.targetOrderId) && !isRejectedStatus(o.status)) || null
+      : null;
+
     const cfg = this.store.getConfig();
     const bracket = await this.bracketEngine.attachExistingEntry({
       id: trade.bracketId || undefined,
@@ -321,8 +371,14 @@ export class TradeManager {
       strategy: 'SAFE_OCO',
       slPoints: cfg.stopLossPoints,
       targetPoints: cfg.targetPoints,
+      trailingStopLoss: cfg.trailingStopLoss,
+      persistedStopLoss: trade.stopLoss,
+      persistedInitialStopLoss: trade.initialStopLoss,
+      persistedTrailing: trade.trailing,
+      persistedSlOrder: existingSlOrder,
+      persistedTgtOrder: existingTgtOrder,
     }, entryOrder);
-    this._watchedBracketId = bracket.id;
+    this._setWatchedBracket(bracket);
     return bracket;
   }
 

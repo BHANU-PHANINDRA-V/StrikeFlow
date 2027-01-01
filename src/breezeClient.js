@@ -289,12 +289,14 @@ export class BreezeClient {
     this._tickCallback = onTick;
     this.wsSubscriptions.clear();
 
-    try {
-      this.breeze.wsConnect();
-      this.wsConnected = true;
-    } catch (err) {
-      this.wsConnected = false;
-      this._log('WS', 'breeze:wsConnect', null, false, { error: err.message });
+    if (!this.wsConnected) {
+      try {
+        this.breeze.wsConnect();
+        this.wsConnected = true;
+      } catch (err) {
+        this.wsConnected = false;
+        this._log('WS', 'breeze:wsConnect', null, false, { error: err.message });
+      }
     }
 
     if (this.breeze) {
@@ -609,13 +611,15 @@ export class MockBreezeClient {
    */
   emitTick(optionType, ltp, timestampMs = null) {
     if (this.simulateDisconnect || !this._tickCallback) return;
-    const c = this.contractsByType.get(String(optionType).toUpperCase());
-    if (c?.megabullToken && this.mockBroker?.prices.has(String(c.megabullToken))) {
+    const optType = String(optionType).toUpperCase();
+    const c = this.contractsByType.get(optType);
+    if (!c) return;
+    if (c.megabullToken && this.mockBroker?.prices.has(String(c.megabullToken))) {
       this.mockBroker.setMockLtp(c.megabullToken, ltp);
     }
     this._tickCallback({
-      optionType: String(optionType).toUpperCase(),
-      symbol: c?.key || optionType,
+      optionType: optType,
+      symbol: c.key || optType,
       ltp: Number(ltp),
       timestampMs: timestampMs ?? this.nowProvider(),
       source: 'MOCK_WS',
